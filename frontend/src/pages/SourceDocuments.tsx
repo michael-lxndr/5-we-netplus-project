@@ -9,12 +9,7 @@ import {
 } from "lucide-react";
 import { Link } from "react-router-dom";
 import { useApp } from "../context/AppContext";
-import {
-  dateLabel,
-  initials,
-  monthBounds,
-  monthLabel,
-} from "../domain/attendance";
+import { dateLabel, initials, filterDocuments } from "../domain/attendance";
 import { durationLabel } from "../services/sourceDocuments";
 import { downloadBytes, tableExport } from "../services/reports";
 import {
@@ -26,54 +21,26 @@ import {
   usePagination,
 } from "../components/ui";
 import { Chart } from "../components/Chart";
+import { Filters } from "../components/Filters";
 
 export default function SourceDocuments() {
-  const { data, filters, setFilters, user, notify } = useApp();
+  const { data, filters, user, notify } = useApp();
   const [tab, setTab] = useState<"permits" | "hours">("permits");
-  const [search, setSearch] = useState("");
-  const [department, setDepartment] = useState("");
   const [approval, setApproval] = useState("");
+  const [category, setCategory] = useState("");
   const [exporting, setExporting] = useState(false);
-  const departments = [
-    ...new Set(
-      (tab === "permits" ? data.permits : data.sourceHours).map(
-        (r) => r.department,
-      ),
-    ),
-  ].sort();
-  const permits = useMemo(
-    () =>
-      data.permits.filter(
-        (p) =>
-          p.from.slice(0, 10) <= filters.to &&
-          p.to.slice(0, 10) >= filters.from &&
-          (!department || p.department === department) &&
-          (!approval || p.approval === approval) &&
-          `${p.name} ${p.employeeId}`
-            .toLowerCase()
-            .includes(search.toLowerCase()),
-      ),
-    [data, filters, department, approval, search],
+  const { permits, hours } = useMemo(
+    () => filterDocuments(data, filters, approval, category),
+    [data, filters, approval, category],
   );
-  const hours = useMemo(
-    () =>
-      data.sourceHours.filter(
-        (h) =>
-          h.month === filters.month &&
-          (!department || h.department === department) &&
-          `${h.name} ${h.employeeId}`
-            .toLowerCase()
-            .includes(search.toLowerCase()),
-      ),
-    [data, filters.month, department, search],
-  );
+  const criteria = `${dateLabel(filters.from)} a ${dateLabel(filters.to)} · Departamento: ${filters.department || "Todos"} · Colaborador: ${filters.employeeId || "Todos"} · Estado laboral: ${filters.status || "Todos (incluye sin directorio)"} · Búsqueda: ${filters.search || "Todas"}${tab === "permits" ? ` · Aprobación: ${approval || "Todas"} · Categoría: ${category || "Todas"}` : " · Horas completas de los meses incluidos, sin prorrateo"}`;
   const table =
     tab === "permits"
       ? {
           headers: [
             "Código",
             "Colaborador",
-            "Departamento",
+            "Departamento de origen",
             "Desde",
             "Hasta",
             "Categoría",
@@ -93,7 +60,7 @@ export default function SourceDocuments() {
           headers: [
             "Código",
             "Colaborador",
-            "Departamento",
+            "Departamento de origen",
             "Periodo",
             "Suplementarias",
             "Extras informadas",
@@ -111,8 +78,11 @@ export default function SourceDocuments() {
         };
   const pager = usePagination(
     table.rows,
-    [tab, search, department, approval, filters.month].join("|"),
+    JSON.stringify([tab, filters, approval, category]),
     8,
+  );
+  const hasMinutes = hours.some((h) =>
+    [h.supplemental, h.extra, h.night].some((value) => value !== null),
   );
   const totalMinutes = hours.reduce(
     (sum, h) => sum + (h.supplemental ?? 0) + (h.extra ?? 0) + (h.night ?? 0),
@@ -121,13 +91,13 @@ export default function SourceDocuments() {
   const categories = [...new Set(permits.map((p) => p.category))];
   const chart = useMemo(
     () => ({
-      color: ["#233a84", "#73b542", "#fdea18", "#8b9ac7", "#b7d99e"],
+      color: ["#8bafff", "#a3d96a", "#f5d970", "#b8a2f0", "#79d2c6"],
       tooltip: { trigger: "item", renderMode: "richText" },
       legend: {
         orient: "vertical",
         right: 0,
         top: "center",
-        textStyle: { color: "#78869d", fontSize: 10 },
+        textStyle: { color: "#c5d7f5", fontSize: 10 },
         itemWidth: 8,
         itemHeight: 8,
       },
@@ -158,7 +128,7 @@ export default function SourceDocuments() {
         table.headers,
         table.rows,
         title,
-        `${monthLabel(filters.month)} · ${department || "Todos los departamentos"} · ${approval || "Todos los estados"} · Búsqueda: ${search || "Todas"}`,
+        criteria,
       );
       downloadBytes(
         bytes,
@@ -192,7 +162,6 @@ export default function SourceDocuments() {
           className={tab === "permits" ? "active" : ""}
           onClick={() => {
             setTab("permits");
-            setDepartment("");
           }}
         >
           Permisos registrados
@@ -201,48 +170,28 @@ export default function SourceDocuments() {
           className={tab === "hours" ? "active" : ""}
           onClick={() => {
             setTab("hours");
-            setDepartment("");
           }}
         >
           Horas informadas
         </button>
       </div>
-      <div className="filters card">
-        <label>
-          Periodo
-          <input
-            type="month"
-            value={filters.month}
-            onChange={(e) => {
-              if (e.target.value)
-                setFilters((f) => ({
-                  ...f,
-                  month: e.target.value,
-                  ...monthBounds(e.target.value),
-                }));
-            }}
-          />
-        </label>
-        <label className="search-field">
-          Buscar colaborador
-          <input
-            value={search}
-            placeholder="Nombre o código…"
-            onChange={(e) => setSearch(e.target.value)}
-          />
-        </label>
-        <label>
-          Departamento
-          <select
-            value={department}
-            onChange={(e) => setDepartment(e.target.value)}
-          >
-            <option value="">Todos los departamentos</option>
-            {departments.map((d) => (
-              <option key={d}>{d}</option>
-            ))}
-          </select>
-        </label>
+      <Filters
+        search
+        status
+        documents
+        onReset={() => {
+          setApproval("");
+          setCategory("");
+        }}
+      />
+      <p className="filter-summary">{criteria}</p>
+      <p className="fine-print">
+        Los filtros compartidos usan el directorio actual cuando hay
+        correspondencia. La tabla conserva el departamento de origen del
+        archivo. Sin directorio, el estado laboral es desconocido y no se
+        incluye al filtrar Activo/Inactivo.
+      </p>
+      <div className="source-specific-filters">
         {tab === "permits" && (
           <label>
             Aprobación
@@ -257,6 +206,22 @@ export default function SourceDocuments() {
             </select>
           </label>
         )}
+        {tab === "permits" && (
+          <label>
+            Categoría
+            <select
+              value={category}
+              onChange={(e) => setCategory(e.target.value)}
+            >
+              <option value="">Todas las categorías</option>
+              {[...new Set(data.permits.map((p) => p.category))]
+                .sort()
+                .map((value) => (
+                  <option key={value}>{value}</option>
+                ))}
+            </select>
+          </label>
+        )}
       </div>
       <div className="source-overview">
         <Card
@@ -265,7 +230,7 @@ export default function SourceDocuments() {
               ? "Permisos del periodo"
               : "Consolidado del archivo"
           }
-          subtitle={monthLabel(filters.month)}
+          subtitle={`${dateLabel(filters.from)} - ${dateLabel(filters.to)}`}
         >
           <div className="source-metrics">
             <div>
@@ -294,12 +259,12 @@ export default function SourceDocuments() {
                   ? permits.filter(
                       (p) => p.approval.toLowerCase() === "aprobado",
                     ).length
-                  : durationLabel(totalMinutes)}
+                  : durationLabel(hasMinutes ? totalMinutes : null)}
               </strong>
               <small>
                 {tab === "permits"
                   ? "Aprobados en el origen"
-                  : "Total de horas informadas"}
+                  : "Suma de valores informados (vacíos excluidos)"}
               </small>
             </div>
           </div>
@@ -383,7 +348,18 @@ export default function SourceDocuments() {
                           <span className="avatar">
                             {initials(String(cell))}
                           </span>
-                          <strong>{cell}</strong>
+                          <strong>
+                            {cell}
+                            {!data.employees.some(
+                              (e) =>
+                                e.id ===
+                                (tab === "permits" ? permits : hours)[
+                                  (pager.page - 1) * pager.size + i
+                                ]?.employeeId,
+                            ) && (
+                              <small>Sin correspondencia en directorio</small>
+                            )}
+                          </strong>
                         </span>
                       ) : j === 6 && tab === "permits" ? (
                         <Badge
@@ -412,7 +388,7 @@ export default function SourceDocuments() {
                 ? "Sin permisos en este periodo"
                 : "Sin horas informadas en este periodo"
             }
-            detail="Importa un reporte compatible o selecciona otro mes."
+            detail="Revisa los filtros compartidos y los específicos de permisos; no hay registros que cumplan esta consulta."
           />
         )}
         <Pagination

@@ -6,13 +6,16 @@ import type {
   Filters,
   Punch,
   Rules,
+  Permit,
+  SourceHours,
+  ImportLog,
 } from "./types";
 
 export const number = (value: number) =>
   new Intl.NumberFormat("es-EC").format(value);
 export const percent = (value: number | null) =>
   value === null
-    ? "Pendiente"
+    ? "No calculable"
     : `${value.toLocaleString("es-EC", { maximumFractionDigits: 1 })}%`;
 export const initials = (name: string) =>
   name
@@ -47,6 +50,87 @@ export const punchKey = (
   p: Pick<Punch, "employeeId" | "date" | "time" | "kind">,
 ) => [p.employeeId, p.date, p.time, p.kind].join("|");
 
+export interface OperationFeedback {
+  tone: "success" | "warning" | "error";
+  title: string;
+  detail: string;
+}
+
+// Clasifica el resultado, no el nombre del archivo: una versión corregida debe
+// poder revisarse. En la confirmación se usa exclusivamente el resumen de la API.
+export function importFeedback(
+  summary: Pick<ImportLog, "valid" | "duplicates" | "invalid"> & {
+    warnings?: number;
+    incomplete?: number;
+    issues?: ImportLog["issues"];
+  },
+  phase: "preview" | "saved" = "saved",
+): OperationFeedback {
+  const { valid, duplicates, invalid } = summary;
+  const warnings = Math.max(
+    summary.warnings ?? 0,
+    summary.incomplete ?? 0,
+    summary.issues?.filter((issue) => issue.type === "warning").length ?? 0,
+  );
+  const counts = [
+    duplicates
+      ? `${duplicates} ${duplicates === 1 ? "fila duplicada omitida" : "filas duplicadas omitidas"}`
+      : "",
+    invalid
+      ? `${invalid} ${invalid === 1 ? "fila rechazada" : "filas rechazadas"}`
+      : "",
+    warnings
+      ? `${warnings} ${warnings === 1 ? "advertencia" : "advertencias"} por revisar`
+      : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  if (valid > 0) {
+    return {
+      tone: counts ? "warning" : "success",
+      title:
+        phase === "preview"
+          ? counts
+            ? "Revisa las novedades antes de importar"
+            : "Archivo listo para importar"
+          : counts
+            ? "Importación completada con novedades"
+            : "¡Archivo cargado exitosamente!",
+      detail: `${phase === "preview" ? (valid === 1 ? "Se puede importar" : "Se pueden importar") : valid === 1 ? "Se guardó" : "Se guardaron"} ${valid} ${valid === 1 ? "fila válida" : "filas válidas"}.${counts ? ` ${counts}.` : ""}${phase === "preview" ? " Aún debes confirmar la carga." : ""}`,
+    };
+  }
+  return {
+    tone: duplicates > 0 && invalid === 0 ? "warning" : "error",
+    title:
+      duplicates > 0 && invalid === 0
+        ? "No hay registros nuevos"
+        : "No hay filas válidas para importar",
+    detail: `${phase === "preview" ? "No se agregarán" : "No se agregaron"} datos.${counts ? ` ${counts}.` : " La hoja no contiene registros importables."} ${
+      duplicates > 0 && invalid === 0
+        ? "Estos registros ya están cargados o se repiten en la hoja. Puedes elegir otro archivo o revisar las incidencias."
+        : "Revisa las incidencias, corrige el archivo y vuelve a intentarlo."
+    }`,
+  };
+}
+
+export function confirmedImport(
+  before: ImportLog[],
+  next: ImportLog[],
+  file: string,
+  sheet: string,
+  user: string,
+): ImportLog | undefined {
+  const previous = new Set(before.map((log) => log.id));
+  const candidates = next.filter(
+    (log) =>
+      !previous.has(log.id) &&
+      log.file === file &&
+      log.sheet === sheet &&
+      log.user === user,
+  );
+  return candidates.length === 1 ? candidates[0] : undefined;
+}
+
 export function monthBounds(month: string) {
   const [year, m] = month.split("-").map(Number);
   return {
@@ -56,7 +140,13 @@ export function monthBounds(month: string) {
 }
 export function defaultFilters(data: AppData): Filters {
   const month =
-    [...data.punches.map((p) => p.date.slice(0, 7))].sort().at(-1) ?? "2026-10";
+    [
+      ...data.punches.map((p) => p.date.slice(0, 7)),
+      ...data.permits.map((p) => p.from.slice(0, 7)),
+      ...data.sourceHours.map((h) => h.month),
+    ]
+      .sort()
+      .at(-1) ?? new Date().toISOString().slice(0, 7);
   return {
     month,
     ...monthBounds(month),
@@ -87,6 +177,80 @@ export function filterEmployees(employees: Employee[], f: Filters) {
       (!f.status || e.status === f.status) &&
       (!q || `${e.name} ${e.id}`.toLocaleLowerCase("es").includes(q)),
   );
+}
+
+// El directorio determina la identidad actual; los documentos sin correspondencia
+// conservan su nombre y departamento de origen, sin inventar un estado laboral.
+export function consultationPeople(data: AppData) {
+  const people = new Map<
+    string,
+    Pick<Employee, "id" | "name" | "department"> & { status?: string }
+  >(data.employees.map((e) => [e.id, e]));
+  for (const row of [...data.permits, ...data.sourceHours]) {
+    if (!people.has(row.employeeId))
+      people.set(row.employeeId, {
+        id: row.employeeId,
+        name: row.name,
+        department: row.department,
+      });
+  }
+  return [...people.values()].sort((a, b) =>
+    a.name.localeCompare(b.name, "es"),
+  );
+}
+
+export function matchesDocument(
+  data: AppData,
+  f: Filters,
+  row: Permit | SourceHours,
+) {
+  const person = data.employees.find((e) => e.id === row.employeeId);
+  const q = f.search.trim().toLocaleLowerCase("es");
+  return (
+    (!f.employeeId || row.employeeId === f.employeeId) &&
+    (!f.department ||
+      (person?.department ?? row.department) === f.department) &&
+    (!f.status || person?.status === f.status) &&
+    (!q ||
+      `${person?.name ?? row.name} ${row.employeeId}`
+        .toLocaleLowerCase("es")
+        .includes(q))
+  );
+}
+
+export function filterDocuments(
+  data: AppData,
+  f: Filters,
+  approval = "",
+  category = "",
+) {
+  return {
+    permits: data.permits.filter(
+      (p) =>
+        matchesDocument(data, f, p) &&
+        p.from.slice(0, 10) <= f.to &&
+        p.to.slice(0, 10) >= f.from &&
+        (!approval || p.approval === approval) &&
+        (!category || p.category === category),
+    ),
+    hours: data.sourceHours.filter(
+      (h) =>
+        matchesDocument(data, f, h) &&
+        h.month >= f.from.slice(0, 7) &&
+        h.month <= f.to.slice(0, 7),
+    ),
+  };
+}
+
+export function attendanceNotice(data: AppData, f: Filters) {
+  const a = analyze(data, f);
+  if (!a.employees.length)
+    return "Sin colaboradores del directorio para estos filtros. Los documentos sin correspondencia se consultan en Novedades y horas o en el consolidado mensual.";
+  if (!a.punches.length)
+    return "Sin marcaciones para estos filtros. No equivale a cero ausencias ni permite calcular puntualidad.";
+  return data.rules.enabled
+    ? "Puntualidad y ausencias son estimaciones DEMO, con cobertura limitada a las marcaciones importadas. Requieren validación de Nettplus."
+    : "Puntualidad y ausencias no calculables: las reglas están desactivadas o pendientes de validación.";
 }
 export function attendanceDays(
   punches: Punch[],
@@ -144,11 +308,20 @@ export function analyze(data: AppData, f: Filters) {
     (p) => ids.has(p.employeeId) && p.date >= f.from && p.date <= f.to,
   );
   const days = attendanceDays(punches, employees, data.rules);
-  const coverageFrom = data.punches.reduce(
+  const relevant = data.punches.filter((p) => ids.has(p.employeeId));
+  const coverage = new Map<string, { from: string; to: string }>();
+  for (const p of relevant) {
+    const previous = coverage.get(p.employeeId);
+    coverage.set(p.employeeId, {
+      from: previous && previous.from < p.date ? previous.from : p.date,
+      to: previous && previous.to > p.date ? previous.to : p.date,
+    });
+  }
+  const coverageFrom = relevant.reduce(
     (min, p) => (p.date < min ? p.date : min),
     "9999-12-31",
   );
-  const coverageTo = data.punches.reduce(
+  const coverageTo = relevant.reduce(
     (max, p) => (p.date > max ? p.date : max),
     "",
   );
@@ -161,16 +334,24 @@ export function analyze(data: AppData, f: Filters) {
   );
   const summaries: EmployeeSummary[] = employees.map((employee) => {
     const personal = days.filter((d) => d.employee.id === employee.id);
+    const imported = coverage.get(employee.id);
     const eligible = personal.filter((d) => d.lateMinutes !== null);
-    const late = data.rules.enabled
-      ? eligible.filter((d) => d.lateMinutes! > 0).length
-      : null;
+    const late =
+      data.rules.enabled && eligible.length
+        ? eligible.filter((d) => d.lateMinutes! > 0).length
+        : null;
     const expectedDates =
-      employee.activeFrom && data.rules.enabled
+      employee.activeFrom &&
+      data.rules.enabled &&
+      personal.length &&
+      workdays.length
         ? workdays.filter(
             (d) =>
               d >= employee.activeFrom! &&
-              (!employee.activeTo || d <= employee.activeTo),
+              (!employee.activeTo || d <= employee.activeTo) &&
+              !!imported &&
+              d >= imported.from &&
+              d <= imported.to,
           )
         : null;
     const presentDates = new Set(personal.map((d) => d.date));
@@ -181,11 +362,11 @@ export function analyze(data: AppData, f: Filters) {
       punctuality: eligible.length
         ? (100 * (eligible.length - (late ?? 0))) / eligible.length
         : null,
-      absent: expectedDates
+      absent: expectedDates?.length
         ? expectedDates.filter((d) => !presentDates.has(d)).length
         : null,
       incomplete: personal.filter((d) => d.incomplete).length,
-      expected: expectedDates?.length ?? null,
+      expected: expectedDates?.length || null,
     };
   });
   const eligibleDays = days.filter((d) => d.lateMinutes !== null);
@@ -200,9 +381,10 @@ export function analyze(data: AppData, f: Filters) {
     summaries,
     workdays,
     present: days.length,
-    late: data.rules.enabled
-      ? eligibleDays.filter((d) => d.lateMinutes! > 0).length
-      : null,
+    late:
+      data.rules.enabled && eligibleDays.length > 0
+        ? eligibleDays.filter((d) => d.lateMinutes! > 0).length
+        : null,
     punctuality: eligibleDays.length
       ? (100 * eligibleDays.filter((d) => d.lateMinutes === 0).length) /
         eligibleDays.length
@@ -212,9 +394,11 @@ export function analyze(data: AppData, f: Filters) {
     timeline: datesBetween(f.from, f.to).map((date) => ({
       date,
       present: days.filter((d) => d.date === date).length,
-      late: data.rules.enabled
-        ? days.filter((d) => d.date === date && (d.lateMinutes ?? 0) > 0).length
-        : null,
+      late:
+        data.rules.enabled && eligibleDays.length
+          ? days.filter((d) => d.date === date && (d.lateMinutes ?? 0) > 0)
+              .length
+          : null,
     })),
   };
 }

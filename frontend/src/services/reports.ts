@@ -4,15 +4,166 @@ import type {
   Filters,
   ImportIssue,
   Rules,
+  AppData,
 } from "../domain/types";
-import { dateLabel, percent } from "../domain/attendance";
+import {
+  percent,
+  analyze,
+  datesBetween,
+  monthBounds,
+  filterDocuments,
+} from "../domain/attendance";
+import { durationLabel } from "./sourceDocuments";
 
 export type ReportMode = "monthly" | "daily";
+export interface ReportContext {
+  data: AppData;
+  filters: Filters;
+}
+
+interface ReportTable {
+  headers: string[];
+  rows: (string | number)[][];
+}
+function monthlyTable({ data, filters }: ReportContext): ReportTable {
+  const headers = [
+    ...reportTable("monthly", [], []).headers,
+    "Mes",
+    "Suplementarias informadas",
+    "Extras informadas",
+    "Nocturnas informadas",
+    "Directorio",
+    "Origen de horas",
+  ];
+  const rows: (string | number)[][] = [];
+  const imports = new Map(data.imports.map((log) => [log.id, log]));
+  const months = [
+    ...new Set(
+      datesBetween(filters.from, filters.to).map((d) => d.slice(0, 7)),
+    ),
+  ];
+  for (const month of months) {
+    const bounds = monthBounds(month);
+    const f = {
+      ...filters,
+      month,
+      from: filters.from > bounds.from ? filters.from : bounds.from,
+      to: filters.to < bounds.to ? filters.to : bounds.to,
+    };
+    const a = analyze(data, f);
+    const hours = filterDocuments(data, f).hours;
+    const people = new Map(
+      a.summaries.map((s) => [
+        s.employee.id,
+        {
+          id: s.employee.id,
+          name: s.employee.name,
+          department: s.employee.department,
+          summary: s as EmployeeSummary | undefined,
+        },
+      ]),
+    );
+    for (const h of hours)
+      if (!people.has(h.employeeId))
+        people.set(h.employeeId, {
+          id: h.employeeId,
+          name: h.name,
+          department: h.department,
+          summary: undefined,
+        });
+    for (const person of people.values()) {
+      const s = person.summary;
+      const h = hours.find((row) => row.employeeId === person.id);
+      const origin = h ? imports.get(h.importId) : undefined;
+      rows.push([
+        person.id,
+        person.name,
+        person.department,
+        s?.present ? s.present : "Sin marcaciones",
+        s?.late ?? "No calculable",
+        s?.absent ?? "No calculable",
+        s ? s.incomplete : "Sin directorio",
+        percent(s?.punctuality ?? null),
+        month,
+        durationLabel(h?.supplemental ?? null),
+        durationLabel(h?.extra ?? null),
+        durationLabel(h?.night ?? null),
+        s ? "Registrado" : "Sin correspondencia",
+        h
+          ? `${origin?.file ?? "Archivo no disponible"} · ${origin?.sheet ?? "Hoja no disponible"} · fila ${h.sourceRow}`
+          : "No informado",
+      ]);
+    }
+  }
+  return { headers, rows };
+}
+
+export function reportCriteria(
+  filters: Filters,
+  rules: Rules,
+): [string, string][] {
+  return [
+    ["Desde", filters.from],
+    ["Hasta", filters.to],
+    ["Departamento", filters.department || "Todos"],
+    ["Colaborador", filters.employeeId || "Todos"],
+    ["Estado", filters.status || "Todos"],
+    ["Búsqueda", filters.search || "Sin búsqueda"],
+    [
+      "Reglas",
+      rules.enabled
+        ? `DEMO: entrada ${rules.start}, tolerancia ${rules.tolerance} min`
+        : "Pendientes de validación",
+    ],
+    [
+      "Criterios",
+      "Horas mensuales informadas, sin prorrateo en rangos parciales. Sin marcaciones no equivale a ausencia. Sin cálculo monetario ni aprobación automática.",
+    ],
+  ];
+}
+
+export function csvTable(
+  headers: string[],
+  rows: (string | number)[][],
+): Uint8Array {
+  const cell = (value: string | number) => {
+    if (typeof value === "number") return String(value);
+    // Comillas CSV no impiden que Excel ejecute una fórmula ni conserve ceros.
+    const safe = /^[\s\uFEFF]*[=+\-@]|^[\t\r\n]|^0\d/.test(value)
+      ? `'${value}`
+      : value;
+    return `"${safe.replace(/"/g, '""')}"`;
+  };
+  return new TextEncoder().encode(
+    "\uFEFF" +
+      [headers, ...rows].map((row) => row.map(cell).join(",")).join("\r\n") +
+      "\r\n",
+  );
+}
+
+export function csvReport(
+  mode: ReportMode,
+  summaries: EmployeeSummary[],
+  days: AttendanceDay[],
+  filters: Filters,
+  rules: Rules,
+  context?: ReportContext,
+) {
+  const table = reportTable(mode, summaries, days, context);
+  const criteria = reportCriteria(filters, rules);
+  return csvTable(
+    [...table.headers, ...criteria.map(([key]) => `Filtro / ${key}`)],
+    table.rows.map((row) => [...row, ...criteria.map(([, value]) => value)]),
+  );
+}
+
 export function reportTable(
   mode: ReportMode,
   summaries: EmployeeSummary[],
   days: AttendanceDay[],
-) {
+  context?: ReportContext,
+): ReportTable {
+  if (mode === "monthly" && context) return monthlyTable(context);
   return mode === "monthly"
     ? {
         headers: [
@@ -30,8 +181,8 @@ export function reportTable(
           s.employee.name,
           s.employee.department,
           s.present,
-          s.late ?? "Pendiente",
-          s.absent ?? "Pendiente",
+          s.late ?? "No calculable",
+          s.absent ?? "No calculable",
           s.incomplete,
           percent(s.punctuality),
         ]),
@@ -65,6 +216,7 @@ export async function excelReport(
   days: AttendanceDay[],
   filters: Filters,
   rules: Rules,
+  context?: ReportContext,
 ): Promise<Uint8Array> {
   const { default: ExcelJS } = await import("exceljs");
   const workbook = new ExcelJS.Workbook();
@@ -72,15 +224,14 @@ export async function excelReport(
   const sheet = workbook.addWorksheet(
     mode === "monthly" ? "Consolidado mensual" : "Resumen diario",
   );
-  const table = reportTable(mode, summaries, days);
+  const table = reportTable(mode, summaries, days, context);
   sheet.addRow(table.headers);
   table.rows.forEach((row, index) => {
     const values: (string | number | Date)[] = [...row];
     if (mode === "monthly")
-      values[7] =
-        summaries[index].punctuality === null
-          ? "Pendiente"
-          : summaries[index].punctuality! / 100;
+      values[7] = String(row[7]).endsWith("%")
+        ? Number(String(row[7]).replace("%", "").replace(",", ".")) / 100
+        : row[7];
     else values[0] = new Date(`${days[index].date}T12:00:00Z`);
     sheet.addRow(values);
   });
@@ -99,10 +250,14 @@ export async function excelReport(
   if (mode === "monthly") sheet.getColumn(8).numFmt = "0.0%";
   else sheet.getColumn(1).numFmt = "dd/mm/yyyy";
   sheet.views = [{ state: "frozen", ySplit: 1 }];
-  sheet.autoFilter = { from: "A1", to: "H1" };
+  sheet.autoFilter = {
+    from: { row: 1, column: 1 },
+    to: { row: 1, column: table.headers.length },
+  };
   const info = workbook.addWorksheet("Criterios");
   info.columns = [{ width: 27 }, { width: 100 }];
   info.addRows([
+    ...reportCriteria(filters, rules),
     ["Nettplus", "Reporte de asistencia para preparación externa de nómina"],
     [
       "Modalidad",
@@ -142,14 +297,20 @@ export async function pdfReport(
   days: AttendanceDay[],
   filters: Filters,
   rules: Rules,
+  context?: ReportContext,
 ): Promise<Uint8Array> {
   const [{ jsPDF }, { default: autoTable }] = await Promise.all([
     import("jspdf"),
     import("jspdf-autotable"),
   ]);
-  const doc = new jsPDF({ orientation: "landscape" });
+  const doc = new jsPDF({
+    orientation: "landscape",
+    format: mode === "monthly" && context ? "a3" : "a4",
+  });
+  const width = doc.internal.pageSize.getWidth();
+  const height = doc.internal.pageSize.getHeight();
   doc.setFillColor(35, 58, 132);
-  doc.rect(0, 0, 297, 30, "F");
+  doc.rect(0, 0, width, 30, "F");
   doc.setTextColor(255);
   doc.setFontSize(18);
   doc.text("NETTPLUS | ASISTENCIA", 14, 14);
@@ -163,21 +324,24 @@ export async function pdfReport(
   );
   doc.setTextColor(42, 50, 65);
   doc.setFontSize(9);
-  const metadata = [
-    `Periodo: ${dateLabel(filters.from)} al ${dateLabel(filters.to)} | Departamento: ${filters.department || "Todos"} | Colaborador: ${filters.employeeId || "Todos"}`,
-    `Estado: ${filters.status || "Todos"} | Busqueda: ${filters.search || "Todas"} | DEMO: ${rules.enabled ? `entrada ${rules.start}, tolerancia ${rules.tolerance} min` : "reglas pendientes de validacion"}`,
-  ];
+  const metadata = reportCriteria(filters, rules).map(
+    ([key, value]) => `${key}: ${value}`,
+  );
   const lines = metadata.flatMap(
-    (s) => doc.splitTextToSize(s, 267) as string[],
+    (s) => doc.splitTextToSize(s, width - 28) as string[],
   );
   doc.text(lines, 14, 38);
-  const table = reportTable(mode, summaries, days);
+  const table = reportTable(mode, summaries, days, context);
   autoTable(doc, {
     head: [table.headers],
     body: table.rows,
     startY: 42 + lines.length * 4,
     margin: { bottom: 22 },
-    styles: { fontSize: 8, cellPadding: 3, overflow: "linebreak" },
+    styles: {
+      fontSize: 8,
+      cellPadding: 2,
+      overflow: "linebreak",
+    },
     headStyles: { fillColor: [35, 58, 132] },
     alternateRowStyles: { fillColor: [245, 247, 250] },
     didDrawPage: () => {
@@ -186,12 +350,12 @@ export async function pdfReport(
       doc.text(
         "DEMO - Indicadores sujetos a reglas de prueba. Ausencias estimadas con vigencia conocida y cobertura importada.",
         14,
-        194,
+        height - 16,
       );
       doc.text(
         `Apoyo a preparacion de nomina. Sin calculos monetarios ni pagos. | Pagina ${doc.getNumberOfPages()}`,
         14,
-        200,
+        height - 10,
       );
     },
   });

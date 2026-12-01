@@ -20,6 +20,7 @@ import {
   monthLabel,
   number,
   percent,
+  attendanceNotice,
 } from "../domain/attendance";
 import { Card, Badge, Empty, PageHeading } from "../components/ui";
 import { Chart } from "../components/Chart";
@@ -42,6 +43,7 @@ export default function Dashboard() {
   const comparable =
     filters.from === bounds.from &&
     filters.to === bounds.to &&
+    a.punches.length > 0 &&
     previous.present > 0;
   const delta = comparable
     ? ((a.present - previous.present) / previous.present) * 100
@@ -51,14 +53,14 @@ export default function Dashboard() {
     .slice(0, 4);
   const option = useMemo(
     () => ({
-      color: ["#233a84", "#73b542"],
+      color: ["#8bafff", "#b3e476"],
       legend: {
         data: ["Asistencias", "Atrasos (demo)"],
         right: 0,
         top: 0,
         itemWidth: 9,
         itemHeight: 9,
-        textStyle: { color: "#76839a", fontSize: 11 },
+        textStyle: { color: "#c5d7f5", fontSize: 11 },
       },
       grid: { left: 34, right: 8, top: 40, bottom: 50 },
       xAxis: {
@@ -67,15 +69,15 @@ export default function Dashboard() {
         axisLine: { show: false },
         axisTick: { show: false },
         axisLabel: {
-          color: "#7a88a0",
+          color: "#c5d7f5",
           formatter: (date: string) => date.slice(8),
         },
       },
       yAxis: {
         type: "value",
         minInterval: 1,
-        splitLine: { lineStyle: { color: "#edf0f5" } },
-        axisLabel: { color: "#7a88a0" },
+        splitLine: { lineStyle: { color: "#c0d7ff22" } },
+        axisLabel: { color: "#c5d7f5" },
       },
       dataZoom: [
         { type: "inside" },
@@ -112,19 +114,19 @@ export default function Dashboard() {
   const departments = [...new Set(a.employees.map((e) => e.department))];
   const departmentOption = useMemo(
     () => ({
-      color: ["#73b542"],
+      color: ["#a3d96a"],
       grid: { left: 110, right: 25, top: 8, bottom: 20 },
       xAxis: {
         type: "value",
         minInterval: 1,
-        splitLine: { lineStyle: { color: "#edf0f5" } },
+        splitLine: { lineStyle: { color: "#c0d7ff22" } },
       },
       yAxis: {
         type: "category",
         data: departments,
         axisLine: { show: false },
         axisTick: { show: false },
-        axisLabel: { width: 100, overflow: "truncate", color: "#74819a" },
+        axisLabel: { width: 100, overflow: "truncate", color: "#c5d7f5" },
       },
       series: [
         {
@@ -153,6 +155,9 @@ export default function Dashboard() {
         )}
       </PageHeading>
       <Filters />
+      <p className="consultation-note" role="status">
+        {attendanceNotice(data, filters)}
+      </p>
       <div className="section-caption">
         <span>
           Indicadores clave{" "}
@@ -211,7 +216,9 @@ export default function Dashboard() {
           </strong>
           <small>
             {data.rules.enabled
-              ? `Entrada ${data.rules.start} · ${data.rules.tolerance} min de tolerancia`
+              ? a.punctuality === null
+                ? "Sin entradas clasificadas en la consulta"
+                : `Entrada DEMO ${data.rules.start} · ${data.rules.tolerance} min de tolerancia`
               : "Pendiente de reglas validadas"}
           </small>
         </div>
@@ -223,7 +230,7 @@ export default function Dashboard() {
             Ausencias estimadas <span className="demo-suffix">DEMO</span>
           </p>
           <strong className={a.absent === null ? "pending-value" : ""}>
-            {a.absent === null ? "Pendiente" : number(a.absent)}
+            {a.absent === null ? "No calculable" : number(a.absent)}
           </strong>
           <small>
             {a.absent === null
