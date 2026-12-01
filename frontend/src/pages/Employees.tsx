@@ -2,7 +2,13 @@ import { useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { ArrowUpRight, Download, UsersRound } from "lucide-react";
 import { useApp } from "../context/AppContext";
-import { analyze, dateLabel, initials, percent } from "../domain/attendance";
+import {
+  analyze,
+  dateLabel,
+  initials,
+  percent,
+  attendanceNotice,
+} from "../domain/attendance";
 import { Filters } from "../components/Filters";
 import {
   Badge,
@@ -70,6 +76,9 @@ export default function Employees() {
         </button>
       </PageHeading>
       <Filters search status />
+      <p className="consultation-note" role="status">
+        {attendanceNotice(data, filters)}
+      </p>
       <Card
         title="Directorio de colaboradores"
         subtitle={`${a.employees.length} personas · ${dateLabel(filters.from)} – ${dateLabel(filters.to)}`}

@@ -2,11 +2,17 @@ import { useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Download, FileDown, FileSpreadsheet } from "lucide-react";
 import { useApp } from "../context/AppContext";
-import { analyze, dateLabel, percent } from "../domain/attendance";
+import {
+  analyze,
+  dateLabel,
+  percent,
+  attendanceNotice,
+} from "../domain/attendance";
 import {
   reportTable,
   excelReport,
   pdfReport,
+  csvReport,
   downloadBytes,
   type ReportMode,
 } from "../services/reports";
@@ -27,7 +33,11 @@ export default function Reports() {
     params.get("tipo") === "diario" ? "daily" : "monthly";
   const [exporting, setExporting] = useState("");
   const a = useMemo(() => analyze(data, filters), [data, filters]);
-  const table = reportTable(mode, a.summaries, a.days);
+  const context = { data, filters };
+  const table = useMemo(
+    () => reportTable(mode, a.summaries, a.days, { data, filters }),
+    [mode, a, data, filters],
+  );
   const { visible, page, setPage, size } = usePagination(
     table.rows,
     JSON.stringify(filters) + mode,
@@ -49,7 +59,7 @@ export default function Reports() {
       xAxis: {
         type: "value",
         minInterval: 1,
-        splitLine: { lineStyle: { color: "#edf0f5" } },
+        splitLine: { lineStyle: { color: "#c0d7ff22" } },
       },
       yAxis: {
         type: "category",
@@ -57,7 +67,7 @@ export default function Reports() {
         data: weeks.map((w) => w.label),
         axisLine: { show: false },
         axisTick: { show: false },
-        axisLabel: { color: "#74819a" },
+        axisLabel: { color: "#c5d7f5" },
       },
       dataZoom:
         weeks.length > 6
@@ -80,32 +90,30 @@ export default function Reports() {
           barMaxWidth: 13,
           showBackground: true,
           backgroundStyle: { color: "#f3f6f9", borderRadius: 6 },
-          itemStyle: { color: "#73b542", borderRadius: 6 },
-          label: { show: true, position: "right", color: "#253246" },
+          itemStyle: { color: "#a3d96a", borderRadius: 6 },
+          label: { show: true, position: "right", color: "#dce9ff" },
         },
       ],
     }),
     [weeks],
   );
-  async function exportReport(type: "excel" | "pdf") {
+  async function exportReport(type: "excel" | "pdf" | "csv") {
     setExporting(type);
     try {
-      const bytes = await (type === "excel" ? excelReport : pdfReport)(
-        mode,
-        a.summaries,
-        a.days,
-        filters,
-        data.rules,
-      );
+      const bytes = await (
+        type === "excel" ? excelReport : type === "csv" ? csvReport : pdfReport
+      )(mode, a.summaries, a.days, filters, data.rules, context);
       downloadBytes(
         bytes,
-        `Nettplus_${mode === "monthly" ? "Consolidado" : "Diario"}_${filters.from}_${filters.to}.${type === "excel" ? "xlsx" : "pdf"}`,
+        `Nettplus_${mode === "monthly" ? "Consolidado" : "Diario"}_${filters.from}_${filters.to}.${type === "excel" ? "xlsx" : type}`,
         type === "excel"
           ? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-          : "application/pdf",
+          : type === "csv"
+            ? "text/csv;charset=utf-8"
+            : "application/pdf",
       );
       notify(
-        `Reporte ${type === "excel" ? "Excel" : "PDF"} exportado con los filtros seleccionados.`,
+        `Reporte ${type === "excel" ? "Excel" : type.toUpperCase()} exportado con los filtros seleccionados.`,
       );
     } catch (e) {
       notify(`No se pudo exportar: ${String(e)}`, true);
@@ -119,6 +127,14 @@ export default function Reports() {
         title={mode === "monthly" ? "Reporte mensual" : "Resumen diario"}
         subtitle="Información de asistencia para apoyar la preparación externa de nómina."
       >
+        <button
+          className="btn"
+          disabled={!!exporting || !table.rows.length}
+          onClick={() => exportReport("csv")}
+        >
+          <Download size={16} />
+          {exporting === "csv" ? "Generando…" : "Exportar CSV"}
+        </button>
         <button
           className="btn"
           disabled={!!exporting || !table.rows.length}
@@ -150,7 +166,18 @@ export default function Reports() {
           Marcaciones diarias
         </button>
       </div>
-      <Filters status />
+      <Filters status documents={mode === "monthly"} />
+      <p className="consultation-note" role="status">
+        {attendanceNotice(data, filters)}
+      </p>
+      {mode === "monthly" && (
+        <p className="consultation-note">
+          Una fila por colaborador y mes. Las horas se conservan completas del
+          archivo de origen, incluso con fechas parciales: no se prorratean ni
+          se calculan desde las marcaciones. “No informado” es distinto de 0:00.
+          Los registros sin directorio no tienen estado laboral conocido.
+        </p>
+      )}
       <p className="filter-summary">
         {dateLabel(filters.from)} – {dateLabel(filters.to)}
         {filters.search ? ` · Búsqueda activa: ${filters.search}` : ""} ·{" "}
@@ -161,7 +188,9 @@ export default function Reports() {
       <Card title="Resumen del periodo">
         <div className="report-stats">
           <div>
-            <strong>{a.workdays.length}</strong>
+            <strong>
+              {a.punches.length ? a.workdays.length : "Sin cobertura"}
+            </strong>
             <small>Días laborables con cobertura</small>
           </div>
           <div>
@@ -230,7 +259,12 @@ export default function Reports() {
         subtitle="La exportación incluye todos los resultados filtrados, independientemente de la página visible."
         action={<Download size={18} className="muted" />}
       >
-        <div className="table-scroll">
+        <div
+          className="table-scroll"
+          role="region"
+          aria-label="Resultados del reporte"
+          tabIndex={0}
+        >
           <table>
             <thead>
               <tr>

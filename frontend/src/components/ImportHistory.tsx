@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { FileSpreadsheet, Download } from "lucide-react";
 import { useApp } from "../context/AppContext";
-import { number, timestampLabel } from "../domain/attendance";
+import { importFeedback, number, timestampLabel } from "../domain/attendance";
 import type { ImportLog } from "../domain/types";
 import { downloadIssues } from "../services/reports";
 import { Badge, Empty, Modal, Pagination, usePagination } from "./ui";
@@ -57,11 +57,7 @@ export function ImportHistory({ compact = false }: { compact?: boolean }) {
                   <span className="muted">/ {number(log.rows)}</span>
                 </td>
                 <td>
-                  <Badge tone={log.invalid || log.warnings ? "amber" : "green"}>
-                    {log.invalid || log.warnings
-                      ? "Con novedades"
-                      : "Procesado"}
-                  </Badge>
+                  <ImportStatus log={log} />
                 </td>
               </tr>
             ))}
@@ -130,6 +126,22 @@ export function ImportHistory({ compact = false }: { compact?: boolean }) {
         </Modal>
       )}
     </>
+  );
+}
+function ImportStatus({ log }: { log: ImportLog }) {
+  const { tone } = importFeedback(log);
+  return (
+    <Badge
+      tone={tone === "success" ? "green" : tone === "error" ? "red" : "amber"}
+    >
+      {tone === "success"
+        ? "Procesado"
+        : tone === "error"
+          ? "Sin filas válidas"
+          : log.valid
+            ? "Con novedades"
+            : "Sin registros nuevos"}
+    </Badge>
   );
 }
 export function IssueTable({ issues }: { issues: ImportLog["issues"] }) {

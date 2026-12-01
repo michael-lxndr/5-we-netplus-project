@@ -6,8 +6,14 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import type { AppData, DemoUser, Filters } from "../domain/types";
-import { assertAdmin, defaultFilters } from "../domain/attendance";
+import type { AppData, DemoUser, Filters, ImportLog } from "../domain/types";
+import {
+  assertAdmin,
+  defaultFilters,
+  confirmedImport,
+  importFeedback,
+  type OperationFeedback,
+} from "../domain/attendance";
 import {
   api,
   ApiError,
@@ -21,6 +27,7 @@ import {
 import type { DocumentValidation } from "../services/sourceDocuments";
 import type { ValidationResult } from "../services/excel";
 import Login from "../pages/Login";
+import { MascotNotice } from "../components/ui";
 
 interface AppContextValue {
   data: AppData;
@@ -38,8 +45,12 @@ interface AppContextValue {
     input: WorkbookImport,
     result: ValidationResult | DocumentValidation,
     sheetName: string,
-  ) => Promise<void>;
-  notify: (message: string, error?: boolean) => void;
+  ) => Promise<ImportLog | void>;
+  notify: (
+    message: string,
+    error?: boolean,
+    feedback?: OperationFeedback,
+  ) => void;
   saving: boolean;
 }
 const AppContext = createContext<AppContextValue | null>(null);
@@ -49,9 +60,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<DemoUser | null>(null);
   const [available, setAvailable] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [toast, setToast] = useState<{ text: string; error: boolean } | null>(
-    null,
-  );
+  const [toast, setToast] = useState<OperationFeedback | null>(null);
   const [saving, setSaving] = useState(false);
   const current = useRef<AppData | null>(null);
   const busy = useRef(false);
@@ -94,10 +103,24 @@ export function AppProvider({ children }: { children: ReactNode }) {
     },
     [],
   );
-  function notify(text: string, error = false) {
+  function pauseToast() {
     if (timer.current) clearTimeout(timer.current);
-    setToast({ text, error });
-    timer.current = setTimeout(() => setToast(null), 6500);
+  }
+  function scheduleToast(value: OperationFeedback) {
+    pauseToast();
+    timer.current = setTimeout(
+      () => setToast(null),
+      value.tone === "success" ? 7000 : 12000,
+    );
+  }
+  function notify(text: string, error = false, feedback?: OperationFeedback) {
+    const value = feedback ?? {
+      tone: error ? "error" : "success",
+      title: error ? "No se pudo completar la operación" : "¡Listo!",
+      detail: text,
+    };
+    setToast(value);
+    scheduleToast(value);
   }
   async function failure(error: unknown) {
     if (error instanceof ApiError && error.status === 409) {
@@ -158,11 +181,31 @@ export function AppProvider({ children }: { children: ReactNode }) {
   async function importWorkbook(
     input: WorkbookImport,
     _result: ValidationResult | DocumentValidation,
-    _sheetName: string,
+    sheetName: string,
   ) {
+    let saved: ImportLog | undefined;
     await mutate(async () => {
-      return uploadWorkbook(input, current.current?.revision);
-    }, "Importación guardada. La información ya está actualizada.");
+      const previous = current.current?.imports ?? [];
+      const next = await uploadWorkbook(input, current.current?.revision);
+      saved = confirmedImport(
+        previous,
+        next.imports,
+        input.file.name,
+        sheetName,
+        user!.name,
+      );
+      return next;
+    });
+    const feedback: OperationFeedback = saved
+      ? importFeedback(saved)
+      : {
+          tone: "warning",
+          title: "Revisa el historial de importaciones",
+          detail:
+            "El servidor respondió. Consulta el historial para confirmar el resultado de esta carga antes de continuar.",
+        };
+    notify(feedback.detail, feedback.tone === "error", feedback);
+    return saved;
   }
   async function logout() {
     if (saving) return;
@@ -228,20 +271,20 @@ export function AppProvider({ children }: { children: ReactNode }) {
   );
   return (
     <>
+      <link rel="preload" as="image" href="/mascota_feliz.png" />
+      <link rel="preload" as="image" href="/mascota_triste.png" />
       {content}
       {toast && (
-        <div
-          className={`toast ${toast.error ? "toast-error" : ""}`}
-          role={toast.error ? "alert" : "status"}
-        >
-          <span>{toast.text}</span>
-          <button
-            aria-label="Cerrar notificación"
-            onClick={() => setToast(null)}
-          >
-            ×
-          </button>
-        </div>
+        <MascotNotice
+          feedback={toast}
+          floating
+          onClose={() => {
+            pauseToast();
+            setToast(null);
+          }}
+          onPause={pauseToast}
+          onResume={() => scheduleToast(toast)}
+        />
       )}
     </>
   );

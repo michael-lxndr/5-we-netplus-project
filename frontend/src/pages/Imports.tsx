@@ -34,7 +34,14 @@ import {
   downloadIssues,
   exampleWorkbook,
 } from "../services/reports";
-import { Card, Badge, Confirm, PageHeading } from "../components/ui";
+import {
+  Card,
+  Badge,
+  Confirm,
+  PageHeading,
+  MascotNotice,
+} from "../components/ui";
+import { importFeedback } from "../domain/attendance";
 import { ImportHistory, IssueTable } from "../components/ImportHistory";
 
 export default function Imports() {
@@ -94,21 +101,35 @@ export default function Imports() {
     setResult(null);
     setError("");
   }
+  function reportError(message: string) {
+    setError(message);
+    notify(message, true, {
+      tone: "error",
+      title: "No se pudo preparar el archivo",
+      detail: message,
+    });
+  }
   async function load(file: File) {
+    if (saving) return;
     const ticket = ++request.current;
+    if (input.current) input.current.value = "";
+    setBusy(false);
+    setConfirm(false);
     setError("");
     setResult(null);
     setFile(null);
     setSheets([]);
     setMap(null);
     if (!/\.xlsx$/i.test(file.name)) {
-      setError(
+      reportError(
         "Selecciona un archivo .xlsx. Otros formatos no son compatibles.",
       );
       return;
     }
     if (file.size > data.rules.maxFileMB * 1024 * 1024) {
-      setError(`El archivo supera el máximo de ${data.rules.maxFileMB} MB.`);
+      reportError(
+        `El archivo supera el máximo de ${data.rules.maxFileMB} MB. Selecciona uno más pequeño.`,
+      );
       return;
     }
     setBusy(true);
@@ -125,17 +146,18 @@ export default function Imports() {
         );
       const list = await readExcel(buffer);
       if (ticket !== request.current) return;
+      if (!list.length)
+        throw new Error("El libro no contiene hojas disponibles.");
       setFile(file);
       setSheets(list);
       selectSheet(0, list);
     } catch (e) {
       if (ticket === request.current)
-        setError(
+        reportError(
           `No se pudo leer el archivo. ${e instanceof Error ? e.message : "Puede estar dañado o protegido por contraseña."}`,
         );
     } finally {
       if (ticket === request.current) setBusy(false);
-      if (input.current) input.current.value = "";
     }
   }
   async function downloadExample() {
@@ -162,6 +184,7 @@ export default function Imports() {
       ? result.punches.length
       : result.valid
     : 0;
+  const previewFeedback = result ? importFeedback(result, "preview") : null;
   function clear() {
     request.current++;
     setFile(null);
@@ -170,6 +193,7 @@ export default function Imports() {
     setResult(null);
     setError("");
     setBusy(false);
+    setConfirm(false);
   }
   return (
     <>
@@ -210,6 +234,7 @@ export default function Imports() {
             className="sr-only"
             type="file"
             accept=".xlsx"
+            disabled={saving}
             onChange={(e) => {
               if (e.target.files?.[0]) void load(e.target.files[0]);
             }}
@@ -246,12 +271,12 @@ export default function Imports() {
             </h2>
             <p>
               {file
-                ? `${(file.size / 1024).toFixed(1)} KB · ${sheets.length} hoja(s) encontrada(s)`
+                ? `${(file.size / 1024).toFixed(1)} KB · ${sheets.length} ${sheets.length === 1 ? "hoja encontrada" : "hojas encontradas"}`
                 : "o selecciona un archivo Excel de tu equipo"}
             </p>
             <button
               className="btn primary"
-              disabled={busy}
+              disabled={busy || saving}
               onClick={() => input.current?.click()}
             >
               <FileUp size={16} />
@@ -281,9 +306,14 @@ export default function Imports() {
         </Card>
       )}
       {error && (
-        <div className="error-banner" role="alert">
-          {error}
-        </div>
+        <MascotNotice
+          announce={false}
+          feedback={{
+            tone: "error",
+            title: "No se pudo preparar el archivo",
+            detail: error,
+          }}
+        />
       )}
       {sheet && map && !result && (
         <Card
@@ -337,8 +367,9 @@ export default function Imports() {
               </select>
             </label>
             <Badge tone="blue">
-              {Math.max(0, sheet.rows.length - header - 1)} filas después del
-              encabezado
+              {Math.max(0, sheet.rows.length - header - 1)}{" "}
+              {sheet.rows.length - header - 1 === 1 ? "fila" : "filas"} después
+              del encabezado
             </Badge>
           </div>
           {kind === "attendance" && (
@@ -453,15 +484,23 @@ export default function Imports() {
                       ? validateSheet(sheet, header, map, data)
                       : validateDocument(sheet, header, kind, data, month);
                   if (!validation.total) {
-                    setError(
+                    reportError(
                       "La hoja no tiene filas de datos después del encabezado.",
                     );
                     return;
                   }
                   setError("");
                   setResult(validation);
+                  if (!validation.valid) {
+                    const feedback = importFeedback(validation, "preview");
+                    notify(
+                      feedback.detail,
+                      feedback.tone === "error",
+                      feedback,
+                    );
+                  }
                 } catch (e) {
-                  setError(String(e));
+                  reportError(e instanceof Error ? e.message : String(e));
                 }
               }}
             >
@@ -473,22 +512,35 @@ export default function Imports() {
       )}
       {result && file && (
         <>
-          <Card className="validation-success">
-            <span className="success-icon">
-              <CircleCheck size={28} />
-            </span>
+          <Card
+            className={`validation-success ${previewFeedback?.tone !== "success" ? "validation-with-issues" : ""}`}
+          >
+            {previewFeedback?.tone !== "success" ? (
+              <img
+                className="validation-mascot"
+                src="/mascota_triste.png"
+                alt=""
+                width="64"
+                height="80"
+              />
+            ) : (
+              <span className="success-icon">
+                <CircleCheck size={28} />
+              </span>
+            )}
             <div>
-              <h2>
-                {result.valid
-                  ? "Archivo revisado, listo para importar"
-                  : "Revisión completada"}
-              </h2>
+              <h2>{previewFeedback?.title}</h2>
               <p>
-                {file.name} · {sheet.name} · {recordCount} registros nuevos
+                {file.name} · {sheet.name} · {recordCount} registros propuestos
               </p>
+              <p>{previewFeedback?.detail}</p>
             </div>
-            <Badge tone={result.invalid ? "amber" : "green"}>
-              {result.invalid ? "Requiere revisión" : "Validación completada"}
+            <Badge
+              tone={previewFeedback?.tone === "success" ? "green" : "amber"}
+            >
+              {previewFeedback?.tone === "success"
+                ? "Pendiente de confirmación"
+                : "Requiere revisión"}
             </Badge>
           </Card>
           <div className="kpi-grid validation-kpis">
@@ -506,7 +558,7 @@ export default function Imports() {
           </div>
           <Card
             title="Novedades encontradas"
-            subtitle={`${result.incomplete} filas válidas con advertencias. Las filas rechazadas se omitirán; las marcaciones incompletas válidas se conservarán.`}
+            subtitle={`${result.incomplete} ${result.incomplete === 1 ? "fila válida con advertencias" : "filas válidas con advertencias"}. Las filas rechazadas se omitirán; las marcaciones incompletas válidas se conservarán.`}
             action={
               result.issues.length > 0 && (
                 <button
@@ -540,7 +592,7 @@ export default function Imports() {
               onClick={() => setConfirm(true)}
             >
               {result.valid
-                ? `Importar ${result.valid} filas válidas`
+                ? `Importar ${result.valid} ${result.valid === 1 ? "fila válida" : "filas válidas"}`
                 : "Guardar resultado de revisión"}
               <ArrowRight size={16} />
             </button>
@@ -559,11 +611,15 @@ export default function Imports() {
           label={result.valid ? "Confirmar e importar" : "Guardar revisión"}
           onClose={() => setConfirm(false)}
           onConfirm={async () => {
-            await importWorkbook(
+            const saved = await importWorkbook(
               { file, sheetIndex, header, map: map!, kind, month },
               result,
               sheet.name,
             );
+            if (!saved || saved.valid === 0) {
+              setConfirm(false);
+              return;
+            }
             const latest =
               "punches" in result
                 ? result.punches
@@ -594,9 +650,23 @@ export default function Imports() {
           }}
         >
           <p>
-            Se guardarán <strong>{result.valid} filas válidas</strong> con{" "}
-            {recordCount} registros nuevos. Se omitirán {result.duplicates}{" "}
-            filas duplicadas y {result.invalid} filas rechazadas.
+            {result.valid ? (
+              <>
+                {result.valid === 1 ? "Se guardará" : "Se guardarán"}{" "}
+                <strong>
+                  {result.valid}{" "}
+                  {result.valid === 1 ? "fila válida" : "filas válidas"}
+                </strong>{" "}
+                con {recordCount}{" "}
+                {recordCount === 1 ? "registro nuevo" : "registros nuevos"}.
+              </>
+            ) : (
+              "Esta revisión no agregará registros nuevos."
+            )}{" "}
+            Se omitirán {result.duplicates}{" "}
+            {result.duplicates === 1 ? "fila duplicada" : "filas duplicadas"} y{" "}
+            {result.invalid}{" "}
+            {result.invalid === 1 ? "fila rechazada" : "filas rechazadas"}.
           </p>
           <p>
             Los datos y el resultado de validación quedarán guardados{" "}

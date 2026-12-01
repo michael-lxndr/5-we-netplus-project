@@ -1,17 +1,28 @@
 import { RotateCcw, Search, SlidersHorizontal, X } from "lucide-react";
 import { useApp } from "../context/AppContext";
-import { monthBounds } from "../domain/attendance";
+import { monthBounds, consultationPeople } from "../domain/attendance";
 
 export function Filters({
   search = false,
   status = false,
+  documents = false,
+  onReset,
 }: {
   search?: boolean;
   status?: boolean;
+  documents?: boolean;
+  onReset?: () => void;
 }) {
   const { data, filters: f, setFilters } = useApp();
+  const people = documents ? consultationPeople(data) : data.employees;
   const departments = [
-    ...new Set(data.employees.map((e) => e.department)),
+    ...new Set([
+      ...people.map((e) => e.department),
+      ...(documents
+        ? [...data.permits, ...data.sourceHours].map((r) => r.department)
+        : []),
+      ...(f.department ? [f.department] : []),
+    ]),
   ].sort();
   const set = (key: keyof typeof f, value: string) =>
     setFilters((prev) => ({
@@ -67,7 +78,7 @@ export function Filters({
             ))}
           </select>
         </label>
-        {!search && (
+        {(!search || documents) && (
           <label>
             Colaborador
             <select
@@ -75,11 +86,28 @@ export function Filters({
               onChange={(e) => set("employeeId", e.target.value)}
             >
               <option value="">Todos los colaboradores</option>
-              {data.employees
-                .filter((e) => !f.department || e.department === f.department)
+              {f.employeeId && !people.some((e) => e.id === f.employeeId) && (
+                <option value={f.employeeId}>
+                  {f.employeeId} · Sin correspondencia
+                </option>
+              )}
+              {people
+                .filter(
+                  (e) =>
+                    !f.department ||
+                    e.department === f.department ||
+                    (documents &&
+                      !("status" in e) &&
+                      [...data.permits, ...data.sourceHours].some(
+                        (row) =>
+                          row.employeeId === e.id &&
+                          row.department === f.department,
+                      )),
+                )
                 .map((e) => (
                   <option value={e.id} key={e.id}>
                     {e.name}
+                    {!("status" in e) ? " · Sin directorio" : ""}
                   </option>
                 ))}
             </select>
@@ -131,7 +159,7 @@ export function Filters({
           className="icon-btn reset-filter"
           title="Restablecer filtros del mes"
           aria-label="Restablecer filtros del mes"
-          onClick={() =>
+          onClick={() => {
             setFilters((prev) => ({
               ...prev,
               ...monthBounds(prev.month),
@@ -139,14 +167,15 @@ export function Filters({
               employeeId: "",
               status: "",
               search: "",
-            }))
-          }
+            }));
+            onReset?.();
+          }}
         >
           <RotateCcw size={16} />
         </button>
       </div>
       {((!search && f.search) ||
-        (search && f.employeeId) ||
+        (search && !documents && f.employeeId) ||
         (!status && f.status)) && (
         <div className="active-filters">
           {!search && f.search && (
@@ -159,7 +188,7 @@ export function Filters({
               <X size={12} />
             </button>
           )}
-          {search && f.employeeId && (
+          {search && !documents && f.employeeId && (
             <button
               className="filter-chip"
               aria-label="Quitar filtro de colaborador"

@@ -1,5 +1,67 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronLeft, ChevronRight, Inbox, X } from "lucide-react";
+import type { OperationFeedback } from "../domain/attendance";
+
+export function MascotNotice({
+  feedback,
+  onClose,
+  floating = false,
+  announce = true,
+  onPause,
+  onResume,
+}: {
+  feedback: OperationFeedback;
+  onClose?: () => void;
+  floating?: boolean;
+  announce?: boolean;
+  onPause?: () => void;
+  onResume?: () => void;
+}) {
+  return (
+    <div
+      className={`mascot-notice mascot-${feedback.tone}${floating ? " mascot-floating" : ""}`}
+      role={
+        announce ? (feedback.tone === "error" ? "alert" : "status") : undefined
+      }
+      aria-atomic={announce ? true : undefined}
+      onMouseEnter={onPause}
+      onMouseLeave={onResume}
+      onFocus={onPause}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) onResume?.();
+      }}
+    >
+      <img
+        src={
+          feedback.tone === "success"
+            ? "/mascota_feliz.png"
+            : "/mascota_triste.png"
+        }
+        width="100"
+        height="125"
+        alt=""
+        aria-hidden="true"
+      />
+      <div className="mascot-notice-copy">
+        <span className="mascot-notice-label">
+          {feedback.tone === "success" ? "TODO EN ORDEN" : "REVISEMOS JUNTOS"}
+        </span>
+        <strong>{feedback.title}</strong>
+        <p>{feedback.detail}</p>
+      </div>
+      {onClose && (
+        <button
+          className="mascot-notice-close"
+          type="button"
+          aria-label="Cerrar notificación"
+          onClick={onClose}
+        >
+          <X size={18} />
+        </button>
+      )}
+    </div>
+  );
+}
 
 export function PageHeading({
   title,
@@ -152,9 +214,13 @@ export function Confirm({
     >
       <div className="confirm-body">{children}</div>
       {error && (
-        <p className="error-text" role="alert">
-          {error}
-        </p>
+        <MascotNotice
+          feedback={{
+            tone: "error",
+            title: "No se pudo completar la operación",
+            detail: error,
+          }}
+        />
       )}
       <div className="modal-actions">
         <button className="btn" disabled={busy} onClick={onClose}>

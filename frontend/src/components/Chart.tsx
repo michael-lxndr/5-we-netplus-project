@@ -56,7 +56,7 @@ export function Chart({
         animationDuration: 350,
         textStyle: {
           fontFamily: "Inter, sans-serif",
-          color: "#70809b",
+          color: "#c8d9f3",
           fontSize: 11,
         },
         tooltip: {
@@ -64,6 +64,7 @@ export function Chart({
           renderMode: "richText",
           backgroundColor: "#fff",
           borderColor: "#dfe6f0",
+          textStyle: { color: "#243752" },
         },
         ...option,
         aria: { enabled: true, description: label },
