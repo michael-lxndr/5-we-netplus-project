@@ -6,11 +6,13 @@ export function Filters({
   search = false,
   status = false,
   documents = false,
+  dates = true,
   onReset,
 }: {
   search?: boolean;
   status?: boolean;
   documents?: boolean;
+  dates?: boolean;
   onReset?: () => void;
 }) {
   const { data, filters: f, setFilters } = useApp();
@@ -49,23 +51,25 @@ export function Filters({
             </div>
           </label>
         )}
-        <label>
-          Periodo
-          <input
-            type="month"
-            min="1900-01"
-            max="2100-12"
-            value={f.month}
-            onChange={(e) => {
-              if (e.target.value)
-                setFilters((prev) => ({
-                  ...prev,
-                  month: e.target.value,
-                  ...monthBounds(e.target.value),
-                }));
-            }}
-          />
-        </label>
+        {dates && (
+          <label>
+            Periodo
+            <input
+              type="month"
+              min="1900-01"
+              max="2100-12"
+              value={f.month}
+              onChange={(e) => {
+                if (e.target.value)
+                  setFilters((prev) => ({
+                    ...prev,
+                    month: e.target.value,
+                    ...monthBounds(e.target.value),
+                  }));
+              }}
+            />
+          </label>
+        )}
         <label>
           Departamento
           <select
@@ -126,35 +130,37 @@ export function Filters({
             </select>
           </label>
         )}
-        <details className="date-details">
-          <summary>Fechas</summary>
-          <div>
-            <label>
-              Desde
-              <input
-                type="date"
-                value={f.from}
-                max={f.to}
-                onChange={(e) => {
-                  if (e.target.value && e.target.value <= f.to)
-                    set("from", e.target.value);
-                }}
-              />
-            </label>
-            <label>
-              Hasta
-              <input
-                type="date"
-                value={f.to}
-                min={f.from}
-                onChange={(e) => {
-                  if (e.target.value && e.target.value >= f.from)
-                    set("to", e.target.value);
-                }}
-              />
-            </label>
-          </div>
-        </details>
+        {dates && (
+          <details className="date-details">
+            <summary>Fechas</summary>
+            <div>
+              <label>
+                Desde
+                <input
+                  type="date"
+                  value={f.from}
+                  max={f.to}
+                  onChange={(e) => {
+                    if (e.target.value && e.target.value <= f.to)
+                      set("from", e.target.value);
+                  }}
+                />
+              </label>
+              <label>
+                Hasta
+                <input
+                  type="date"
+                  value={f.to}
+                  min={f.from}
+                  onChange={(e) => {
+                    if (e.target.value && e.target.value >= f.from)
+                      set("to", e.target.value);
+                  }}
+                />
+              </label>
+            </div>
+          </details>
+        )}
         <button
           className="icon-btn reset-filter"
           title="Restablecer filtros del mes"
