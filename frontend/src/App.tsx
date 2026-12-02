@@ -22,12 +22,14 @@ import {
   X,
   LogOut,
   ClipboardCheck,
+  CalendarDays,
 } from "lucide-react";
 import { useApp } from "./context/AppContext";
 import { initials } from "./domain/attendance";
 import { Badge } from "./components/ui";
 
 const Dashboard = lazy(() => import("./pages/Dashboard"));
+const ConsolidadoDiario = lazy(() => import("./pages/ConsolidadoDiario"));
 const Employees = lazy(() => import("./pages/Employees"));
 const Imports = lazy(() => import("./pages/Imports"));
 const Reports = lazy(() => import("./pages/Reports"));
@@ -43,6 +45,11 @@ const Audit = lazy(() =>
 );
 const nav = [
   { path: "/", name: "Resumen", icon: ChartNoAxesCombined },
+  {
+    path: "/consolidado-diario",
+    name: "Consolidado diario",
+    icon: CalendarDays,
+  },
   { path: "/colaboradores", name: "Colaboradores", icon: Users },
   { path: "/importaciones", name: "Importaciones", icon: FileUp, admin: true },
   { path: "/reportes", name: "Reportes", icon: FileBarChart2 },
@@ -196,6 +203,10 @@ export default function App() {
           >
             <Routes>
               <Route path="/" element={<Dashboard />} />
+              <Route
+                path="/consolidado-diario"
+                element={<ConsolidadoDiario />}
+              />
               <Route path="/colaboradores" element={<Employees />} />
               <Route path="/reportes" element={<Reports />} />
               <Route path="/novedades" element={<SourceDocuments />} />

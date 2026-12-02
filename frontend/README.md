@@ -42,6 +42,9 @@ directamente.
 
 ## Funciones
 
+- Consolidado diario: pantalla `/consolidado-diario` con métricas de un día
+  (por defecto el anterior) a partir de marcaciones y permisos ya cargados;
+  solo lectura para admin y viewer; exportación CSV/Excel/PDF.
 - Dashboard con indicadores, filtros compartidos, comparaciones mensuales y
   gráficos interactivos (ECharts). Un clic en una barra diaria abre el reporte
   correspondiente.

@@ -131,6 +131,20 @@ export function confirmedImport(
   return candidates.length === 1 ? candidates[0] : undefined;
 }
 
+// Día calendario anterior a una fecha civil AAAA-MM-DD, sin zona horaria.
+export function prevDay(iso: string): string {
+  const d = new Date(`${iso.slice(0, 10)}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() - 1);
+  return d.toISOString().slice(0, 10);
+}
+
+// Hoy en hora local (fechas civiles del negocio, no UTC).
+export function todayLocal(): string {
+  const d = new Date();
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
 export function monthBounds(month: string) {
   const [year, m] = month.split("-").map(Number);
   return {
