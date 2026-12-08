@@ -124,7 +124,9 @@ export default function Reports() {
   return (
     <>
       <PageHeading
-        title={mode === "monthly" ? "Reporte mensual" : "Resumen diario"}
+        title={
+          mode === "monthly" ? "Reporte mensual" : "Detalle diario por rango"
+        }
         subtitle="Información de asistencia para apoyar la preparación externa de nómina."
       >
         <button
@@ -163,7 +165,7 @@ export default function Reports() {
           className={mode === "daily" ? "active" : ""}
           onClick={() => setParams({ tipo: "diario" })}
         >
-          Marcaciones diarias
+          Detalle por rango
         </button>
       </div>
       <Filters status documents={mode === "monthly"} />

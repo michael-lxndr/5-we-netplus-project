@@ -250,8 +250,9 @@ export default function Dashboard() {
                 label="Asistencias diarias y atrasos estimados"
                 option={option}
                 onSelect={(date) => {
-                  setFilters((f) => ({ ...f, from: date, to: date }));
-                  navigate("/reportes?tipo=diario");
+                  navigate(
+                    `/consolidado-diario?fecha=${encodeURIComponent(date)}`,
+                  );
                 }}
                 height={275}
               />

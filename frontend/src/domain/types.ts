@@ -111,6 +111,8 @@ export interface AttendanceDay {
   exit?: string;
   punches: Punch[];
   lateMinutes: number | null;
+  workedMinutes: number | null;
+  unpaired: number;
   incomplete: boolean;
 }
 export interface EmployeeSummary {

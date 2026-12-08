@@ -12,6 +12,7 @@ import {
   datesBetween,
   monthBounds,
   filterDocuments,
+  workedHoursLabel,
 } from "../domain/attendance";
 import { durationLabel } from "./sourceDocuments";
 
@@ -195,6 +196,7 @@ export function reportTable(
           "Departamento",
           "Entrada",
           "Salida",
+          "Horas trabajadas",
           "Atraso min (demo)",
           "Estado",
         ],
@@ -205,6 +207,7 @@ export function reportTable(
           d.employee.department,
           d.entry?.slice(0, 5) ?? "Sin entrada",
           d.exit?.slice(0, 5) ?? "Sin salida",
+          workedHoursLabel(d.workedMinutes),
           d.lateMinutes ?? "Pendiente",
           d.incomplete ? "Incompleto" : "Completo",
         ]),
