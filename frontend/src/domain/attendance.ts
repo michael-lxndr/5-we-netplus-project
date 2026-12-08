@@ -46,6 +46,19 @@ export const monthLabel = (value: string) =>
   }).format(new Date(`${value}-01T12:00:00Z`));
 export const minutes = (time: string) =>
   Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5));
+export const seconds = (time: string) =>
+  Number(time.slice(0, 2)) * 3600 +
+  Number(time.slice(3, 5)) * 60 +
+  Number(time.slice(6, 8) || 0);
+export const workedHoursLabel = (totalMinutes: number | null) =>
+  totalMinutes === null
+    ? "No calculable"
+    : `${Math.floor(totalMinutes / 60)} h ${String(totalMinutes % 60).padStart(2, "0")} min`;
+export const isValidIsoDate = (value: string) => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const d = new Date(`${value}T12:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === value;
+};
 export const punchKey = (
   p: Pick<Punch, "employeeId" | "date" | "time" | "kind">,
 ) => [p.employeeId, p.date, p.time, p.kind].join("|");
@@ -266,6 +279,44 @@ export function attendanceNotice(data: AppData, f: Filters) {
     ? "Puntualidad y ausencias son estimaciones DEMO, con cobertura limitada a las marcaciones importadas. Requieren validación de Nettplus."
     : "Puntualidad y ausencias no calculables: las reglas están desactivadas o pendientes de validación.";
 }
+// RN-14: suma (salida - entrada) de cada par consecutivo entrada→salida en el día;
+// las marcaciones sin pareja no suman y cuentan como incompletas.
+export function computeWorkedDay(punches: Punch[]): {
+  workedMinutes: number | null;
+  unpaired: number;
+} {
+  const ordered = punches
+    .filter((p) => p.kind === "entrada" || p.kind === "salida")
+    .sort((a, b) => {
+      const byTime = a.time.localeCompare(b.time);
+      if (byTime !== 0) return byTime;
+      if (a.kind === b.kind) return 0;
+      return a.kind === "entrada" ? -1 : 1;
+    });
+  let openEntry: number | null = null;
+  let totalSeconds = 0;
+  let pairs = 0;
+  let unpaired = 0;
+  for (const p of ordered) {
+    const sec = seconds(p.time);
+    if (p.kind === "entrada") {
+      if (openEntry !== null) unpaired++;
+      openEntry = sec;
+    } else if (openEntry !== null) {
+      totalSeconds += Math.max(0, sec - openEntry);
+      pairs++;
+      openEntry = null;
+    } else {
+      unpaired++;
+    }
+  }
+  if (openEntry !== null) unpaired++;
+  return {
+    workedMinutes: pairs > 0 ? Math.round(totalSeconds / 60) : null,
+    unpaired,
+  };
+}
+
 export function attendanceDays(
   punches: Punch[],
   employees: Employee[],
@@ -292,6 +343,7 @@ export function attendanceDays(
         .sort();
       const entry = entries[0];
       const exit = exits.at(-1);
+      const { workedMinutes, unpaired } = computeWorkedDay(group);
       return {
         employee: employeeMap.get(group[0].employeeId)!,
         date: group[0].date,
@@ -305,7 +357,9 @@ export function attendanceDays(
                 minutes(entry) - minutes(rules.start) - rules.tolerance,
               )
             : null,
-        incomplete: !entry || !exit,
+        workedMinutes,
+        unpaired,
+        incomplete: !entry || !exit || unpaired > 0,
       };
     })
     .sort(

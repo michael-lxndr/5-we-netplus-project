@@ -8,6 +8,7 @@ import {
   initials,
   percent,
   attendanceNotice,
+  workedHoursLabel,
 } from "../domain/attendance";
 import { Filters } from "../components/Filters";
 import {
@@ -215,6 +216,7 @@ export default function Employees() {
                   <th>Fecha</th>
                   <th>Entrada</th>
                   <th>Salida</th>
+                  <th>Horas trabajadas</th>
                   <th>Marcaciones</th>
                   <th>Novedad</th>
                 </tr>
@@ -225,6 +227,7 @@ export default function Employees() {
                     <td>{dateLabel(d.date)}</td>
                     <td>{d.entry?.slice(0, 5) ?? "Sin entrada"}</td>
                     <td>{d.exit?.slice(0, 5) ?? "Sin salida"}</td>
+                    <td>{workedHoursLabel(d.workedMinutes)}</td>
                     <td>
                       <details>
                         <summary>{d.punches.length} registros</summary>

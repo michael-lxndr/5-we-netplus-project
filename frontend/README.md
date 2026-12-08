@@ -42,11 +42,14 @@ directamente.
 
 ## Funciones
 
-- Consolidado diario: pantalla `/consolidado-diario` con métricas de un día
-  (por defecto el anterior) a partir de marcaciones y permisos ya cargados;
-  solo lectura para admin y viewer; exportación CSV/Excel/PDF.
+- Consolidado diario: pantalla `/consolidado-diario` (admite
+  `?fecha=AAAA-MM-DD`) con métricas de un día (por defecto el anterior) a partir
+  de marcaciones y permisos ya cargados, cálculo de horas trabajadas por pares
+  entrada→salida y cruce informativo de permisos en novedades; solo lectura para
+  admin y viewer; exportación CSV/Excel/PDF.
 - Dashboard con indicadores, filtros compartidos, comparaciones mensuales y
-  gráficos interactivos (ECharts). Un clic en una barra diaria abre el reporte
+  gráficos interactivos (ECharts). Un clic en una barra diaria abre el
+  consolidado de ese día (`/consolidado-diario?fecha=...`).
   correspondiente.
 - Importación real de `.xlsx`: reconocimiento de encabezados, hoja y fila
   configurables, vista previa, correspondencia de columnas, validación,
@@ -54,7 +57,7 @@ directamente.
   validar el archivo original antes de guardarlo.
 - Directorio con búsqueda, estado, departamento, periodo e historial individual;
   se conservan archivo y fila de origen.
-- Reportes diarios y consolidados mensuales exportables a Excel/PDF con los
+- Reportes de detalle diario por rango y consolidados mensuales exportables a
   filtros activos.
 - Novedades y horas: consulta y exportación de permisos registrados y horas
   informadas por el archivo.
@@ -103,7 +106,10 @@ registrado para un ID/mes se conserva, sin sobrescribirlo.
 - **Ausencias estimadas DEMO:** días configurados sin marcación, dentro de la
   vigencia laboral informada y de la cobertura importada. Requiere revisión
   humana.
-- **Incompletos:** días sin entrada o sin salida clasificada.
+- **Horas trabajadas:** suma de salida menos entrada por cada par consecutivo
+  entrada→salida del día; las marcaciones sin pareja no suman.
+- **Incompletos:** días sin entrada, sin salida clasificada o con marcaciones
+  sin pareja.
 
 Horarios, turnos, feriados, tolerancias, justificaciones y fórmulas oficiales
 siguen pendientes de validación con Nettplus. Las fechas de asistencia son

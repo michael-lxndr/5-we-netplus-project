@@ -1,5 +1,5 @@
 import { useMemo, useState, type ReactNode } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import {
   ArrowUpRight,
   CalendarDays,
@@ -19,12 +19,14 @@ import {
   dateLabel,
   filterDocuments,
   initials,
+  isValidIsoDate,
   number,
   percent,
   prevDay,
   todayLocal,
+  workedHoursLabel,
 } from "../domain/attendance";
-import type { Filters as FiltersState, Punch } from "../domain/types";
+import type { Filters as FiltersState, Permit, Punch } from "../domain/types";
 import {
   Badge,
   Card,
@@ -49,6 +51,7 @@ const CONSOLIDATED_HEADERS = [
   "Estado",
   "Entrada",
   "Salida",
+  "Horas trabajadas",
   "Atraso min (demo)",
   "Marcaciones",
   "Permisos del día",
@@ -65,20 +68,39 @@ const PERMIT_HEADERS = [
   "Aprobación",
 ];
 
+function permitSummary(permits: Permit[]): string {
+  if (!permits.length) return "";
+  const approved = permits.filter(
+    (p) => p.approval.toLowerCase() === "aprobado",
+  ).length;
+  if (approved === permits.length) return "Permiso aprobado";
+  if (approved > 0) return `Permiso aprobado (${approved}/${permits.length})`;
+  const states = [...new Set(permits.map((p) => p.approval))];
+  return `Permiso (${states.join(", ")})`;
+}
+
 function novedad(
   present: number,
   incomplete: boolean,
   lateMinutes: number | null,
   unclassified: number,
   absent: number | null,
+  dayPermits: Permit[],
 ): string {
-  if (present === 0)
-    return absent === 1 ? "Ausente estimado" : "Sin marcaciones";
   const parts: string[] = [];
-  if (incomplete) parts.push("Incompleto");
-  if ((lateMinutes ?? 0) > 0) parts.push(`Atraso ${lateMinutes} min`);
-  if (unclassified > 0) parts.push("Sin clasificar");
-  return parts.length ? parts.join(" · ") : "—";
+  if (present === 0) {
+    parts.push(absent === 1 ? "Ausente estimado" : "Sin marcaciones");
+  } else {
+    if (incomplete) parts.push("Incompleto");
+    if ((lateMinutes ?? 0) > 0) parts.push(`Atraso ${lateMinutes} min`);
+    if (unclassified > 0) parts.push("Sin clasificar");
+  }
+  const perm = permitSummary(dayPermits);
+  if (perm) parts.push(perm);
+  if (parts.length === 0) return "—";
+  if (parts.length === 1 && parts[0] === "Sin marcaciones")
+    return "Sin marcaciones";
+  return parts.join(" · ");
 }
 
 function kpi(
@@ -101,9 +123,16 @@ function kpi(
 
 export default function ConsolidadoDiario() {
   const { data, user, filters, notify } = useApp();
-  // Día por defecto: el anterior al de hoy (hora local), como el flujo de RRHH.
-  const [day, setDay] = useState(() => prevDay(todayLocal()));
+  const [params, setParams] = useSearchParams();
+  // Día por defecto: el anterior al de hoy (hora local), o el parámetro ?fecha= de la URL.
+  const queryDay = params.get("fecha") ?? "";
+  const day = isValidIsoDate(queryDay) ? queryDay : prevDay(todayLocal());
   const [exporting, setExporting] = useState("");
+
+  function selectDay(nextDay: string) {
+    if (!isValidIsoDate(nextDay)) return;
+    setParams({ fecha: nextDay }, { replace: true });
+  }
 
   const f: FiltersState = useMemo(
     () => ({ ...filters, from: day, to: day }),
@@ -117,9 +146,12 @@ export default function ConsolidadoDiario() {
     [a.days],
   );
   const permitsByEmployee = useMemo(() => {
-    const map = new Map<string, number>();
-    for (const p of permits)
-      map.set(p.employeeId, (map.get(p.employeeId) ?? 0) + 1);
+    const map = new Map<string, Permit[]>();
+    for (const p of permits) {
+      const list = map.get(p.employeeId) ?? [];
+      list.push(p);
+      map.set(p.employeeId, list);
+    }
     return map;
   }, [permits]);
   const unclassifiedByEmployee = useMemo(() => {
@@ -137,11 +169,16 @@ export default function ConsolidadoDiario() {
     (p) => p.kind === "sin clasificar",
   ).length;
   const totalPunches = a.punches.length;
+  const workedDays = a.days.filter((d) => d.workedMinutes !== null);
+  const totalWorkedMinutes = workedDays.length
+    ? workedDays.reduce((sum, d) => sum + d.workedMinutes!, 0)
+    : null;
 
   const rows = useMemo(
     () =>
       a.summaries.map((s) => {
         const d = dayByEmployee.get(s.employee.id);
+        const dayPermits = permitsByEmployee.get(s.employee.id) ?? [];
         return [
           s.employee.id,
           s.employee.name,
@@ -149,15 +186,17 @@ export default function ConsolidadoDiario() {
           s.employee.status,
           d?.entry?.slice(0, 5) ?? "Sin entrada",
           d?.exit?.slice(0, 5) ?? "Sin salida",
+          d ? workedHoursLabel(d.workedMinutes) : "—",
           d?.lateMinutes ?? "Pendiente",
           d ? d.punches.length : 0,
-          permitsByEmployee.get(s.employee.id) ?? 0,
+          dayPermits.length,
           novedad(
             s.present,
             d?.incomplete ?? false,
             d?.lateMinutes ?? null,
             unclassifiedByEmployee.get(s.employee.id) ?? 0,
             s.absent,
+            dayPermits,
           ),
         ];
       }),
@@ -272,14 +311,14 @@ export default function ConsolidadoDiario() {
             type="date"
             value={day}
             onChange={(e) => {
-              if (e.target.value) setDay(e.target.value);
+              if (e.target.value) selectDay(e.target.value);
             }}
           />
         </label>
         <button
           className="btn small"
           type="button"
-          onClick={() => setDay(prevDay(todayLocal()))}
+          onClick={() => selectDay(prevDay(todayLocal()))}
         >
           <CalendarDays size={15} />
           Día anterior
@@ -359,9 +398,12 @@ export default function ConsolidadoDiario() {
         {kpi(
           <Clock3 size={19} />,
           "green-icon",
-          "Marcaciones totales",
-          number(totalPunches),
-          "Incluye pausas (p. ej. comida) y eventos sin clasificar",
+          "Horas trabajadas",
+          workedHoursLabel(totalWorkedMinutes),
+          totalWorkedMinutes === null
+            ? `${number(totalPunches)} marcaciones · sin pares entrada→salida`
+            : `${number(totalPunches)} marcaciones · suma entrada→salida`,
+          totalWorkedMinutes === null,
         )}
         {kpi(
           <CheckCheck size={19} />,
@@ -430,10 +472,22 @@ export default function ConsolidadoDiario() {
                           </span>
                           <strong>{cell}</strong>
                         </span>
-                      ) : j === 9 &&
+                      ) : j === 10 &&
                         cell !== "—" &&
                         cell !== "Sin marcaciones" ? (
-                        <Badge tone="amber">{cell}</Badge>
+                        <Badge
+                          tone={
+                            String(cell).includes("Incompleto") ||
+                            String(cell).includes("Atraso") ||
+                            String(cell).includes("Sin clasificar") ||
+                            String(cell).includes("Ausente") ||
+                            String(cell).includes("Sin marcaciones")
+                              ? "amber"
+                              : "blue"
+                          }
+                        >
+                          {cell}
+                        </Badge>
                       ) : (
                         cell
                       )}
@@ -452,11 +506,13 @@ export default function ConsolidadoDiario() {
           onChange={consolidatedPager.setPage}
         />
         <p className="fine-print">
-          "Sin marcaciones" no equivale a ausencia; "Ausente estimado" es un
-          cálculo DEMO con vigencia laboral y cobertura importada. Atraso e
-          incompleto son estimaciones; no se descuenta comida ni pausas; no hay
-          feriados ni justificaciones automáticas. La exportación incluye todos
-          los resultados filtrados, no solo la página visible.
+          Las horas trabajadas suman cada par consecutivo entrada→salida del
+          día; las marcaciones sin pareja no suman y marcan el día como
+          incompleto. &quot;Sin marcaciones&quot; no equivale a ausencia;
+          &quot;Ausente estimado&quot; es un cálculo DEMO. Los permisos en
+          Novedad son informativos y no justifican ausencias ni generan
+          marcaciones. La exportación incluye todos los resultados filtrados, no
+          solo la página visible.
         </p>
       </Card>
 
@@ -566,9 +622,9 @@ export default function ConsolidadoDiario() {
         <UserRoundX size={14} />
         <span>
           Consolidado derivado de datos ya importados (marcaciones + permisos).
-          No calcula horas trabajadas, no descuenta comida, no aprueba permisos,
-          no calcula salarios ni realiza pagos. Las marcas "DEMO" requieren
-          validación de reglas con Nettplus.
+          Las horas trabajadas se derivan de pares entrada→salida; no aprueba
+          permisos, no calcula salarios ni realiza pagos. Las marcas
+          &quot;DEMO&quot; requieren validación de reglas con Nettplus.
         </span>
       </div>
     </>
