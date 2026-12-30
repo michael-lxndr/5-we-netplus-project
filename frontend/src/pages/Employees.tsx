@@ -254,9 +254,14 @@ export default function Employees() {
                           : d.lateMinutes === null
                             ? "Reglas pendientes"
                             : d.lateMinutes > 0
-                              ? `${d.lateMinutes} min (demo)`
+                              ? `${d.lateMinutes + data.rules.tolerance} min tarde (demo)`
                               : "A tiempo (demo)"}
                       </Badge>
+                      {(d.lateMinutes ?? 0) > 0 && (
+                        <small className="muted block">
+                          {d.lateMinutes} min sobre la tolerancia DEMO
+                        </small>
+                      )}
                     </td>
                   </tr>
                 ))}

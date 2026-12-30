@@ -458,6 +458,208 @@ func TestAPI(t *testing.T) {
 }
 
 // La entrada inválida debe rechazarse antes de consultar cuentas o crear sesiones.
+func TestTutorialForNewAccountsOnly(t *testing.T) {
+	e := start(t, true)
+	ctx := context.Background()
+	pool, err := db.Open(ctx, os.Getenv("TEST_DATABASE_URL"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	// Simular una instalación real con cuentas previas a la migración 003.
+	if _, err := pool.Exec(ctx, `ALTER TABLE users DROP COLUMN tutorial_pending;
+		DELETE FROM schema_migrations WHERE name = '003_neus_tutorial.sql'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Migrate(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	admin := e.login(adminEmail, adminPassword)
+	viewer := e.login(viewerEmail, viewerPassword)
+	for _, cookie := range []string{admin, viewer} {
+		r := e.call("POST", "/tutorial/claim", nil, cookie)
+		if r.status != 200 || r.body["show"] != false {
+			t.Fatalf("cuenta previa: %+v", r)
+		}
+	}
+	if r := e.call("POST", "/tutorial/claim", nil, ""); r.status != 401 {
+		t.Fatalf("anónimo: %d", r.status)
+	}
+	if r := e.call("POST", "/tutorial/claim", nil, admin, "https://otro.example"); r.status != 403 {
+		t.Fatalf("origen ajeno: %d", r.status)
+	}
+	for _, role := range []string{domain.RoleViewer, domain.RoleAdmin} {
+		email := "nueva-" + role + "@nettplus.local"
+		created := e.call("POST", "/users", map[string]any{
+			"revision": revision(e.data(admin)), "password": "TutorialNuevo2026!",
+			"user": map[string]any{"name": "Cuenta nueva " + role, "email": email, "role": role, "active": true},
+		}, admin)
+		if created.status != 200 {
+			t.Fatalf("alta: %+v", created)
+		}
+		cookie := e.login(email, "TutorialNuevo2026!")
+		before := revision(e.data(admin))
+		var id string
+		for _, row := range list(created.body, "users") {
+			u := row.(map[string]any)
+			if u["email"] == email {
+				id = u["id"].(string)
+			}
+		}
+		// El cuerpo no puede seleccionar ni consumir la bienvenida de otra cuenta.
+		if r := e.call("POST", "/tutorial/claim", map[string]string{"userId": id}, admin); r.body["show"] != false {
+			t.Fatalf("identidad ajena: %+v", r)
+		}
+		r := e.call("POST", "/tutorial/claim", nil, cookie)
+		if r.status != 200 || r.body["show"] != true {
+			t.Fatalf("bienvenida nueva %s: %+v", role, r)
+		}
+		if r := e.call("POST", "/tutorial/claim", nil, cookie); r.body["show"] != false {
+			t.Fatalf("segunda visita: %+v", r)
+		}
+		if revision(e.data(admin)) != before {
+			t.Fatal("el tutorial no debe cambiar la revisión de asistencia")
+		}
+		// Una segunda instancia del servidor debe conservar la marca de lectura.
+		restarted := start(t, false)
+		anotherSession := restarted.login(email, "TutorialNuevo2026!")
+		if r := restarted.call("POST", "/tutorial/claim", nil, anotherSession); r.body["show"] != false {
+			t.Fatalf("reinicio: %+v", r)
+		}
+		// Dos sesiones concurrentes solo pueden reclamar una bienvenida.
+		if _, err := pool.Exec(ctx, `UPDATE users SET tutorial_pending = true WHERE id = $1`, id); err != nil {
+			t.Fatal(err)
+		}
+		type outcome struct {
+			show bool
+			err  error
+		}
+		outcomes := make(chan outcome, 2)
+		for i := 0; i < 2; i++ {
+			go func() { show, err := store.New(pool).ClaimTutorial(ctx, id); outcomes <- outcome{show, err} }()
+		}
+		shown := 0
+		for i := 0; i < 2; i++ {
+			result := <-outcomes
+			if result.err != nil {
+				t.Fatal(result.err)
+			}
+			if result.show {
+				shown++
+			}
+		}
+		if shown != 1 {
+			t.Fatalf("bienvenidas concurrentes: %d", shown)
+		}
+	}
+}
+
+func TestDeleteUsers(t *testing.T) {
+	e := start(t, true)
+	admin := e.login(adminEmail, adminPassword)
+	viewer := e.login(viewerEmail, viewerPassword)
+	hasUser := func(data map[string]any, id string) bool {
+		for _, raw := range list(data, "users") {
+			if raw.(map[string]any)["id"] == id {
+				return true
+			}
+		}
+		return false
+	}
+	// La eliminación de una cuenta no debe afectar asistencia ni importaciones.
+	imported := e.call("POST", "/imports", map[string]any{
+		"revision": revision(e.data(admin)), "filename": "conservar.xlsx", "base64": attendanceWorkbook(t),
+		"sheetIndex": 0, "header": 1, "kind": "attendance", "map": attendanceMap,
+	}, admin)
+	if imported.status != 200 {
+		t.Fatalf("preparar asistencia: %d %v", imported.status, imported.body)
+	}
+	for _, role := range []string{"admin", "viewer"} {
+		t.Run(role, func(t *testing.T) {
+			email, name := role+"-eliminar@prueba.example", "Cuenta a eliminar "+role
+			created := e.call("POST", "/users", map[string]any{
+				"revision": revision(e.data(admin)), "password": "EliminarPrueba2026!",
+				"user": map[string]any{"name": name, "email": email, "role": role, "active": true},
+			}, admin)
+			if created.status != 200 {
+				t.Fatalf("crear cuenta: %d %v", created.status, created.body)
+			}
+			id := ""
+			for _, raw := range list(created.body, "users") {
+				u := raw.(map[string]any)
+				if u["email"] == email {
+					id = u["id"].(string)
+				}
+			}
+			if id == "" {
+				t.Fatal("la cuenta no está en la respuesta")
+			}
+			victimSession := e.login(email, "EliminarPrueba2026!")
+			before := e.data(admin)
+			for _, check := range []struct {
+				name, cookie, path, origin string
+				rev                        any
+				want                       int
+			}{
+				{"sin sesión", "", id, "http://localhost:5173", before["revision"], 401},
+				{"viewer", viewer, id, "http://localhost:5173", before["revision"], 403},
+				{"origen ajeno", admin, id, "https://otro.example", before["revision"], 403},
+				{"sin revisión", admin, id, "http://localhost:5173", nil, 409},
+				{"revisión obsoleta", admin, id, "http://localhost:5173", revision(before) - 1, 409},
+				{"sesión propia", admin, "admin-local", "http://localhost:5173", before["revision"], 400},
+				{"inexistente", admin, "no-existe", "http://localhost:5173", before["revision"], 404},
+			} {
+				r := e.call("DELETE", "/users/"+check.path, map[string]any{"revision": check.rev}, check.cookie, check.origin)
+				if r.status != check.want {
+					t.Fatalf("%s: %d %v", check.name, r.status, r.body)
+				}
+			}
+			unchanged := e.data(admin)
+			if !hasUser(unchanged, id) || revision(unchanged) != revision(before) {
+				t.Fatal("un rechazo modificó los datos")
+			}
+			deleted := e.call("DELETE", "/users/"+id, map[string]any{"revision": before["revision"]}, admin)
+			if deleted.status != 200 {
+				t.Fatalf("eliminar: %d %v", deleted.status, deleted.body)
+			}
+			if hasUser(deleted.body, id) || !hasUser(deleted.body, "admin-local") {
+				t.Fatal("cuentas incorrectas después de eliminar")
+			}
+			if revision(deleted.body) != revision(before)+1 {
+				t.Fatal("revisión no actualizada")
+			}
+			if len(list(deleted.body, "punches")) != len(list(before, "punches")) || len(list(deleted.body, "imports")) != len(list(before, "imports")) {
+				t.Fatal("se perdió asistencia o historial")
+			}
+			foundDelete, foundHistory := false, false
+			for _, raw := range list(deleted.body, "audits") {
+				a := raw.(map[string]any)
+				if a["action"] == "Eliminación de usuario" && strings.Contains(a["detail"].(string), email) {
+					foundDelete = true
+				}
+				if a["action"] == "Inicio de sesión" && a["user"] == name {
+					foundHistory = true
+				}
+			}
+			if !foundDelete || !foundHistory {
+				t.Fatal("no se conservó la auditoría")
+			}
+			if r := e.call("GET", "/session", nil, victimSession); r.status != 401 {
+				t.Fatalf("sesión eliminada todavía válida: %d", r.status)
+			}
+			if r := e.call("POST", "/auth/login", map[string]string{"email": email, "password": "EliminarPrueba2026!"}, ""); r.status != 401 {
+				t.Fatalf("cuenta eliminada puede entrar: %d", r.status)
+			}
+			if r := e.call("DELETE", "/users/"+id, map[string]any{"revision": revision(e.data(admin))}, admin); r.status != 404 {
+				t.Fatalf("segunda eliminación: %d", r.status)
+			}
+		})
+	}
+	if r := e.call("DELETE", "/users/admin-local", map[string]any{"revision": revision(e.data(admin))}, admin); r.status != 400 {
+		t.Fatal("se pudo eliminar el único administrador activo")
+	}
+}
+
 func TestLoginInvalidInput(t *testing.T) {
 	for _, in := range []struct{ name, email, password string }{
 		{"sin correo", "", "UnaClaveValida2026!"},

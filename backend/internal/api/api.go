@@ -67,10 +67,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/auth/login", s.handleLogin)
 	mux.HandleFunc("POST /api/auth/logout", s.authenticated(s.handleLogout))
 	mux.HandleFunc("GET /api/session", s.authenticated(s.handleSession))
+	mux.HandleFunc("POST /api/tutorial/claim", s.authenticated(s.handleTutorialClaim))
 	mux.HandleFunc("GET /api/data", s.authenticated(s.handleData))
 	mux.HandleFunc("PUT /api/rules", s.adminOnly(s.handleRules))
 	mux.HandleFunc("POST /api/reset", s.adminOnly(s.handleReset))
 	mux.HandleFunc("POST /api/users", s.adminOnly(s.handleUsers))
+	mux.HandleFunc("DELETE /api/users/{id}", s.adminOnly(s.handleDeleteUser))
 	mux.HandleFunc("POST /api/imports", s.adminOnly(s.handleImports))
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusNotFound, "La operación solicitada no existe.")
@@ -115,6 +117,16 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
+}
+
+// La identidad procede de la sesión; el cliente no puede consumir otra bienvenida.
+func (s *Server) handleTutorialClaim(w http.ResponseWriter, r *http.Request, user *domain.User) {
+	show, err := s.st.ClaimTutorial(r.Context(), user.ID)
+	if err != nil {
+		respondError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"show": show})
 }
 
 func writeError(w http.ResponseWriter, status int, msg string) {

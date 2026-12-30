@@ -1,4 +1,11 @@
-import { lazy, Suspense, useState, type ReactNode } from "react";
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import {
   Link,
   NavLink,
@@ -6,6 +13,7 @@ import {
   Route,
   Routes,
   useLocation,
+  useNavigate,
 } from "react-router-dom";
 import {
   BookOpenCheck,
@@ -22,10 +30,12 @@ import {
   X,
   LogOut,
   ClipboardCheck,
+  CircleHelp,
 } from "lucide-react";
 import { useApp } from "./context/AppContext";
 import { initials } from "./domain/attendance";
-import { Badge } from "./components/ui";
+import { Badge, Modal, NeusAvatar, tutorialSteps } from "./components/ui";
+import { api } from "./services/api";
 
 const Dashboard = lazy(() => import("./pages/Dashboard"));
 const Employees = lazy(() => import("./pages/Employees"));
@@ -64,7 +74,37 @@ function AdminOnly({ children }: { children: ReactNode }) {
 export default function App() {
   const { user, saving, logout } = useApp();
   const [mobileMenu, setMobileMenu] = useState(false);
+  const [tour, setTour] = useState(false);
+  const claims = useRef(new Map<string, Promise<{ show: boolean }>>());
+  useEffect(() => {
+    let active = true;
+    let claim = claims.current.get(user.id);
+    if (!claim) {
+      claim = api<{ show: boolean }>("/tutorial/claim", "POST");
+      claims.current.set(user.id, claim);
+    }
+    // Compartir la promesa evita consumir dos veces la bienvenida en StrictMode.
+    void claim
+      .then((result) => {
+        if (active && result.show) setTour(true);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [user.id]);
+  useEffect(() => {
+    const open = () => {
+      setMobileMenu(false);
+      setTour(true);
+    };
+    window.addEventListener("nettplus:tutorial", open);
+    return () => window.removeEventListener("nettplus:tutorial", open);
+  }, []);
   const path = useLocation().pathname;
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [path]);
   const title =
     [...nav, ...adminNav].find((n) => n.path === path)?.name ??
     "Página no encontrada";
@@ -81,7 +121,7 @@ export default function App() {
         <Link to="/" className="brand" onClick={() => setMobileMenu(false)}>
           <img
             className="brand-logo"
-            src="/nettplus-logo.png"
+            src="/logo-nettplus-transparente.png"
             alt="Nettplus · The Power of Fiber"
           />
         </Link>
@@ -102,6 +142,7 @@ export default function App() {
                   end={n.path === "/"}
                   to={n.path}
                   key={n.path}
+                  data-tour={n.path}
                   onClick={() => setMobileMenu(false)}
                   className={({ isActive }) =>
                     `nav-item ${isActive ? "active" : ""}`
@@ -120,6 +161,7 @@ export default function App() {
                   <NavLink
                     to={n.path}
                     key={n.path}
+                    data-tour={n.path}
                     className={({ isActive }) =>
                       `nav-item ${isActive ? "active" : ""}`
                     }
@@ -175,6 +217,13 @@ export default function App() {
             <span>{title}</span>
           </div>
           <div className="topbar-right">
+            <button
+              className="btn tutorial-launch"
+              data-tour="help"
+              onClick={() => setTour(true)}
+            >
+              <CircleHelp size={17} /> <span>Ayuda · Ver tutorial</span>
+            </button>
             <span className="save-status">
               <Check size={13} />
               {saving ? "Guardando…" : "Guardado en el servidor"}
@@ -251,6 +300,84 @@ export default function App() {
           <span>Apoyo a la preparación de nómina</span>
         </footer>
       </div>
+      <nav className="mobile-bottom-nav" aria-label="Accesos rápidos">
+        {[nav[0], nav[1], nav[3]].map((n) => (
+          <NavLink key={n.path} to={n.path} end={n.path === "/"}>
+            <n.icon size={20} />
+            <span>{n.path === "/colaboradores" ? "Equipo" : n.name}</span>
+          </NavLink>
+        ))}
+        <button
+          onClick={() => setMobileMenu((open) => !open)}
+          aria-expanded={mobileMenu}
+        >
+          <Settings2 size={20} />
+          <span>Más</span>
+        </button>
+      </nav>
+      {tour && <NeusTour role={user.role} onClose={() => setTour(false)} />}
     </div>
+  );
+}
+
+function NeusTour({ role, onClose }: { role: string; onClose: () => void }) {
+  const steps = tutorialSteps(role);
+  const [index, setIndex] = useState(0);
+  const navigate = useNavigate();
+  const step = steps[index];
+  useEffect(() => {
+    const target = document.querySelector<HTMLElement>(
+      `[data-tour="${step.path ?? "help"}"]`,
+    );
+    if (!target || !target.getClientRects().length) return;
+    target.classList.add("tour-highlight");
+    return () => target.classList.remove("tour-highlight");
+  }, [step.path]);
+  function move(next: number) {
+    if (steps[next].path) navigate(steps[next].path!);
+    setIndex(next);
+  }
+  return (
+    <Modal title="Recorrido con Neus" onClose={onClose}>
+      <div className="tour-content">
+        <NeusAvatar />
+        <p className="tour-counter">
+          {index + 1} de {steps.length} ·{" "}
+          {role === "admin" ? "Administración" : "Consulta"}
+        </p>
+        <div aria-live="polite" aria-atomic="true">
+          <h3>{step.title}</h3>
+          <p>{step.text}</p>
+        </div>
+        <div className="tour-progress" aria-hidden="true">
+          {steps.map((_, i) => (
+            <i key={i} className={i <= index ? "done" : ""} />
+          ))}
+        </div>
+      </div>
+      <div className="modal-actions tour-actions">
+        <button className="btn" onClick={onClose}>
+          Salir del recorrido
+        </button>
+        {index > 0 && (
+          <button className="btn" onClick={() => move(index - 1)}>
+            Atrás
+          </button>
+        )}
+        <button
+          className="btn primary"
+          onClick={() =>
+            index === steps.length - 1 ? onClose() : move(index + 1)
+          }
+        >
+          {index === steps.length - 1
+            ? "¡Vamos!"
+            : index === 0
+              ? "Conocer la app"
+              : "Siguiente"}
+          <ChevronRight size={16} />
+        </button>
+      </div>
+    </Modal>
   );
 }

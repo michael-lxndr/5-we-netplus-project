@@ -89,7 +89,7 @@ export default function Reports() {
           data: weeks.map((w) => w.days),
           barMaxWidth: 13,
           showBackground: true,
-          backgroundStyle: { color: "#f3f6f9", borderRadius: 6 },
+          backgroundStyle: { color: "#0a123e80", borderRadius: 6 },
           itemStyle: { color: "#a3d96a", borderRadius: 6 },
           label: { show: true, position: "right", color: "#dce9ff" },
         },

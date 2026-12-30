@@ -38,6 +38,17 @@ func users(ctx context.Context, q querier) ([]domain.User, error) {
 // Users devuelve todas las cuentas.
 func (s *Store) Users(ctx context.Context) ([]domain.User, error) { return users(ctx, s.pool) }
 
+// ClaimTutorial consume atómicamente la bienvenida de la cuenta autenticada.
+// No modifica la revisión compartida de asistencia ni se reinicia al editarla.
+func (s *Store) ClaimTutorial(ctx context.Context, userID string) (bool, error) {
+	result, err := s.pool.Exec(ctx, `UPDATE users SET tutorial_pending = false
+		WHERE id = $1 AND active AND tutorial_pending`, userID)
+	if err != nil {
+		return false, err
+	}
+	return result.RowsAffected() == 1, nil
+}
+
 // Account es una cuenta con su hash de contraseña.
 type Account struct {
 	domain.User
@@ -127,6 +138,20 @@ func SaveUser(ctx context.Context, tx pgx.Tx, u domain.User, passwordHash string
 	if existing != nil && (passwordHash != "" || !u.Active || existing.Role != u.Role) {
 		_, err = tx.Exec(ctx, `DELETE FROM sessions WHERE user_id = $1`, u.ID)
 	}
+	return err
+}
+
+// DeleteUser elimina una cuenta y sus sesiones por la FK ON DELETE CASCADE.
+// Se ejecuta dentro de Do para conservar al menos un administrador activo.
+func DeleteUser(ctx context.Context, tx pgx.Tx, id string) error {
+	var hasAdmin bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE active AND role = 'admin' AND id <> $1)`, id).Scan(&hasAdmin); err != nil {
+		return err
+	}
+	if !hasAdmin {
+		return domain.InputError("Debe existir al menos un administrador activo.")
+	}
+	_, err := tx.Exec(ctx, `DELETE FROM users WHERE id = $1`, id)
 	return err
 }
 

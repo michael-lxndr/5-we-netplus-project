@@ -2,7 +2,7 @@ import { describe, expect, it, vi, beforeAll } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import Login from "../src/pages/Login";
-import { api, serverAvailable } from "../src/services/api";
+import { api, commandApi, serverAvailable } from "../src/services/api";
 import {
   analyze,
   assertAdmin,
@@ -25,7 +25,7 @@ import {
   type SheetData,
 } from "../src/services/excel";
 import { commitImport } from "../src/services/storage";
-import { MascotNotice } from "../src/components/ui";
+import { MascotNotice, tutorialSteps } from "../src/components/ui";
 import {
   excelReport,
   exampleWorkbook,
@@ -47,6 +47,52 @@ const sheet: SheetData = {
   ],
 };
 const admin = emptyData().users[0];
+
+describe("Recorrido de Neus", () => {
+  it("muestra únicamente módulos permitidos al perfil de consulta", () => {
+    const viewer = tutorialSteps("viewer");
+    const paths = viewer.map((step) => step.path).filter(Boolean);
+    expect(paths).toEqual(["/", "/colaboradores", "/reportes", "/novedades"]);
+    expect(tutorialSteps("admin").map((step) => step.path)).toEqual(expect.arrayContaining(["/importaciones", "/usuarios", "/auditoria", "/configuracion"]));
+    expect(viewer.map((step) => step.text).join(" ")).toContain("no calcula sueldos");
+  });
+});
+
+describe("Eliminación de cuentas por API", () => {
+  it("envía la revisión y conserva los rechazos de autorización del servidor", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch");
+    try {
+      const data = { ...emptyData(), revision: 8 };
+      fetchMock.mockResolvedValue(
+        new Response(JSON.stringify(data), {
+          headers: { "Content-Type": "application/json" },
+        }),
+      );
+      await expect(
+        commandApi({ type: "deleteUser", id: "cuenta/prueba" }, 7),
+      ).resolves.toEqual(data);
+      expect(fetchMock).toHaveBeenLastCalledWith(
+        "/api/users/cuenta%2Fprueba",
+        expect.objectContaining({
+          method: "DELETE",
+          credentials: "same-origin",
+          body: JSON.stringify({ revision: 7 }),
+        }),
+      );
+      fetchMock.mockResolvedValue(
+        new Response(JSON.stringify({ error: "Permiso denegado" }), {
+          status: 403,
+          headers: { "Content-Type": "application/json" },
+        }),
+      );
+      await expect(
+        commandApi({ type: "deleteUser", id: "cuenta" }, 8),
+      ).rejects.toMatchObject({ status: 403, message: "Permiso denegado" });
+    } finally {
+      fetchMock.mockRestore();
+    }
+  });
+});
 
 describe("Fechas, horas y correspondencia", () => {
   it("valida fechas reales y formatos locales sin normalizar días imposibles", () => {

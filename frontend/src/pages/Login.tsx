@@ -1,18 +1,15 @@
 ﻿import { useState } from "react";
 import {
   ArrowRight,
-  Check,
   ChevronRight,
   Eye,
   EyeOff,
-  FileSpreadsheet,
-  Fingerprint,
   LockKeyhole,
   Mail,
   RefreshCw,
   ShieldCheck,
-  UsersRound,
 } from "lucide-react";
+import { Neus } from "../components/ui";
 
 export default function Login({
   available,
@@ -56,7 +53,7 @@ export default function Login({
       <header className="login-header">
         <a href="/" className="login-logo" aria-label="Nettplus, inicio">
           <img
-            src="/nettplus-logo.png"
+            src="/logo-nettplus-transparente.png"
             alt="Nettplus · The Power of Fiber"
             width="220"
             height="75"
@@ -73,45 +70,21 @@ export default function Login({
             <span /> PERSONAS. CONEXIONES. POSIBILIDADES.
           </span>
           <h1 id="login-story-title">
-            Todo tu equipo.
+            Tu equipo.
             <br />
-            <span>En sintonía.</span>
+            Cada día.
+            <br />
+            <span>Todo conectado.</span>
           </h1>
           <p className="login-description">
             Cada jornada cuenta. Conecta la asistencia, las novedades y los
             reportes en un solo lugar.
           </p>
-          <div className="login-fiber-scene" aria-hidden="true">
-            <div className="login-fiber-orb">
-              {[0, 1, 2, 3, 4, 5].map((i) => (
-                <i key={i} style={{ rotate: `${i * 28 - 70}deg` }} />
-              ))}
-              <span className="login-orb-core">
-                <Fingerprint size={66} strokeWidth={1} />
-              </span>
-            </div>
-            <div className="login-float login-float-team">
-              <span className="login-float-icon">
-                <UsersRound size={20} />
-              </span>
-              <div>
-                <strong>Tu gente, conectada</strong>
-                <small>Una visión compartida</small>
-              </div>
-              <span className="login-float-check">
-                <Check size={13} />
-              </span>
-            </div>
-            <div className="login-float login-float-data">
-              <span className="login-float-icon">
-                <FileSpreadsheet size={19} />
-              </span>
-              <div>
-                <strong>De los datos a la claridad</strong>
-                <small>Importa · Revisa · Consulta</small>
-              </div>
-            </div>
-            <span className="login-scene-caption">THE POWER OF FIBER</span>
+          <div className="login-neus-card">
+            <Neus
+              mensaje="Hola, soy Neus"
+              detalle="Te ayudo a revisar la asistencia de tu equipo. Todo empieza con una visión clara."
+            />
           </div>
           <div className="login-story-note">
             <span className="login-note-line" /> Menos archivos dispersos. Más

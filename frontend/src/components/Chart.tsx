@@ -57,14 +57,14 @@ export function Chart({
         textStyle: {
           fontFamily: "Inter, sans-serif",
           color: "#c8d9f3",
-          fontSize: 11,
+          fontSize: 12,
         },
         tooltip: {
           trigger: "axis",
           renderMode: "richText",
-          backgroundColor: "#fff",
-          borderColor: "#dfe6f0",
-          textStyle: { color: "#243752" },
+          backgroundColor: "#172965",
+          borderColor: "#ffffff66",
+          textStyle: { color: "#fff", fontSize: 12 },
         },
         ...option,
         aria: { enabled: true, description: label },
