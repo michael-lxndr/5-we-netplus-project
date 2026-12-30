@@ -1,8 +1,9 @@
 // Package store guarda y lee los datos de Netplus en PostgreSQL.
 //
-// Todas las modificaciones pasan por Do: una transacción que bloquea la fila de
+// Las modificaciones de los datos de negocio pasan por Do: una transacción que bloquea la fila de
 // revisión, comprueba que el cliente trabaja con la versión actual de los datos
 // y la incrementa al confirmar.
+// La preferencia personal del tutorial se consume aparte, sin cambiar esa revisión.
 package store
 
 import (

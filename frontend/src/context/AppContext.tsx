@@ -108,10 +108,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }
   function scheduleToast(value: OperationFeedback) {
     pauseToast();
-    timer.current = setTimeout(
-      () => setToast(null),
-      value.tone === "success" ? 7000 : 12000,
-    );
+    if (value.tone !== "success") return;
+    timer.current = setTimeout(() => setToast(null), 5000);
   }
   function notify(text: string, error = false, feedback?: OperationFeedback) {
     const value = feedback ?? {

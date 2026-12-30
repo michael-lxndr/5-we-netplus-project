@@ -757,3 +757,114 @@ body:has(.login-page) {
     background: CanvasText;
   }
 }
+
+/* Material compartido con el espacio autenticado. */
+.login-page {
+  background: #243a8a url("/fondo-fibra.jpg") center / cover no-repeat;
+}
+.login-page::before,
+.login-ambient {
+  display: none;
+}
+.login-logo {
+  background: none;
+  border: 0;
+  box-shadow: none;
+  padding: 0;
+  border-radius: 0;
+}
+.login-logo img {
+  width: 240px;
+  height: auto;
+}
+.login-panel {
+  background: var(--np-glass);
+  border: 1px solid #ffffff66;
+  border-radius: 34px;
+  box-shadow: var(--np-shadow);
+  backdrop-filter: blur(18px) saturate(185%);
+}
+.login-story h1 {
+  font-size: clamp(46px, 5.2vw, 82px);
+  letter-spacing: -2.5px;
+}
+.login-story h1 span {
+  color: #b4ed8b;
+}
+.login-description,
+.login-intro {
+  color: #e0e8ff;
+}
+.login-neus-card {
+  padding: 24px;
+  margin: 32px 0 24px;
+  max-width: 560px;
+  border-radius: 30px;
+  border: 1px solid #ffffff4d;
+  background: var(--np-glass);
+  box-shadow: var(--np-shadow);
+  backdrop-filter: blur(18px);
+}
+.login-page .login-input-wrap {
+  border: 0;
+  border-radius: 18px;
+  background: none;
+}
+.login-page .login-input-wrap input {
+  border-color: #ffffff66;
+  border-radius: 18px;
+  background: #0a123e80;
+}
+.login-page .login-submit {
+  color: #0f1b4e;
+  background: linear-gradient(#a5db74, #73b542);
+  border: 1px solid #cdf2ae;
+  border-radius: 999px;
+  box-shadow:
+    inset 0 1px 1px #ffffffcc,
+    inset 0 -6px 12px #1e5a0a40,
+    0 10px 26px #46961e38;
+}
+.login-page .login-submit:hover:not(:disabled) {
+  background: linear-gradient(#b9ec8b, #80c24d);
+}
+.login-page :focus-visible {
+  outline: 3px solid #ffe93b;
+  outline-offset: 3px;
+}
+@media (max-width: 767px) {
+  .login-neus-card {
+    padding: 18px;
+    margin: 20px 0;
+  }
+  .login-story h1 {
+    font-size: 42px;
+  }
+  .login-neus-card .np-orb {
+    --orb: 70px;
+  }
+  .login-logo img {
+    width: 190px;
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .login-panel,
+  .login-neus-card {
+    background: #22367f;
+    backdrop-filter: none;
+  }
+}
+
+.login-page
+  :is(
+    .login-eyebrow,
+    .login-card-label,
+    .login-connection,
+    .login-story-note,
+    .login-panel label,
+    .login-footer,
+    .login-help,
+    .login-security-note
+  ) {
+  font-size: 12px;
+}

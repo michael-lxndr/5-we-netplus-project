@@ -113,6 +113,48 @@ func (s *Server) handleUsers(w http.ResponseWriter, r *http.Request, user *domai
 	s.sendData(w, r, user)
 }
 
+func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request, user *domain.User) {
+	var in struct {
+		Revision *int64 `json:"revision"`
+	}
+	if err := decodeBody(w, r, maxJSONBody, &in); err != nil {
+		respondError(w, err)
+		return
+	}
+	err := s.mutate(r, in.Revision, func(tx txn) error {
+		ctx := r.Context()
+		// Releer el actor tras bloquear la revisión evita usar un permiso revocado
+		// mientras esta solicitud esperaba una modificación de otra sesión.
+		actor, err := store.UserByID(ctx, tx, user.ID)
+		if err != nil {
+			return err
+		}
+		if actor == nil || !actor.Active || actor.Role != domain.RoleAdmin {
+			return fail(http.StatusForbidden, "Tu cuenta ya no tiene permiso para administrar usuarios.")
+		}
+		id := r.PathValue("id")
+		if id == actor.ID {
+			return fail(http.StatusBadRequest, "No puedes eliminar la cuenta de tu sesión actual.")
+		}
+		target, err := store.UserByID(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		if target == nil {
+			return fail(http.StatusNotFound, "El usuario ya no está disponible.")
+		}
+		if err := store.DeleteUser(ctx, tx, id); err != nil {
+			return err
+		}
+		return store.AddAudit(ctx, tx, actor.Name, "Eliminación de usuario", target.Name+" · "+target.Email+" · "+target.Role)
+	})
+	if err != nil {
+		respondError(w, err)
+		return
+	}
+	s.sendData(w, r, user)
+}
+
 func (s *Server) saveUser(r *http.Request, in userRequest, actor *domain.User) error {
 	u := in.User
 	if u == nil || u.Name == nil || strings.TrimSpace(*u.Name) == "" || utf8.RuneCountInString(*u.Name) > 80 ||

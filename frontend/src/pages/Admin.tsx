@@ -24,6 +24,7 @@ import {
   PageHeading,
   Pagination,
   usePagination,
+  Neus,
 } from "../components/ui";
 
 export function Settings() {
@@ -93,6 +94,22 @@ export function Settings() {
         title="Configuración"
         subtitle="Parámetros de demostración y administración de los datos locales."
       />
+      <Card className="tutorial-settings">
+        <Neus
+          mensaje="¿Volvemos a recorrer Nettplus?"
+          detalle="Conoce cada sección a tu ritmo. Puedes repetir la guía cuando quieras."
+          accion={
+            <button
+              className="btn primary"
+              onClick={() =>
+                window.dispatchEvent(new Event("nettplus:tutorial"))
+              }
+            >
+              Ver tutorial
+            </button>
+          }
+        />
+      </Card>
       <Card
         title="Reglas de asistencia"
         subtitle="Requieren validación del cliente antes de considerarse políticas oficiales."
@@ -280,9 +297,10 @@ export function Settings() {
 }
 
 export function Users() {
-  const { data, user, update, notify, mode } = useApp();
+  const { data, user, update, notify, mode, saving } = useApp();
   const [password, setPassword] = useState("");
   const [editing, setEditing] = useState<DemoUser | null>(null);
+  const [deleting, setDeleting] = useState<DemoUser | null>(null);
   const [draft, setDraft] = useState({
     name: "",
     email: "",
@@ -290,6 +308,9 @@ export function Users() {
     active: true,
   });
   const [open, setOpen] = useState(false);
+  const [search, setSearch] = useState("");
+  const [roleFilter, setRoleFilter] = useState("");
+  const [activeFilter, setActiveFilter] = useState("");
   const [busy, setBusy] = useState(false);
   function edit(value?: DemoUser) {
     setPassword("");
@@ -306,9 +327,17 @@ export function Users() {
     );
     setOpen(true);
   }
+  const accounts = data.users.filter(
+    (account) =>
+      `${account.name} ${account.email}`
+        .toLocaleLowerCase("es")
+        .includes(search.trim().toLocaleLowerCase("es")) &&
+      (!roleFilter || account.role === roleFilter) &&
+      (!activeFilter || account.active === (activeFilter === "active")),
+  );
   const { visible, page, setPage, size } = usePagination(
-    data.users,
-    String(data.users.length),
+    accounts,
+    `${search}|${roleFilter}|${activeFilter}|${data.users.length}`,
   );
   async function save() {
     setBusy(true);
@@ -373,7 +402,7 @@ export function Users() {
     <>
       <PageHeading
         title="Usuarios y permisos"
-        subtitle="Administra las cuentas con las que puedes probar los roles del prototipo."
+        subtitle="Administra las cuentas y los permisos de acceso a Nettplus."
       >
         <button className="btn primary" onClick={() => edit()}>
           <Plus size={17} />
@@ -396,6 +425,39 @@ export function Users() {
         }
         subtitle={`${data.users.length} cuentas · Sesión actual: ${user.name}`}
       >
+        <div className="account-filters">
+          <label>
+            Buscar cuenta
+            <input
+              type="search"
+              value={search}
+              placeholder="Nombre o correo…"
+              onChange={(e) => setSearch(e.target.value)}
+            />
+          </label>
+          <label>
+            Rol
+            <select
+              value={roleFilter}
+              onChange={(e) => setRoleFilter(e.target.value)}
+            >
+              <option value="">Todos los roles</option>
+              <option value="admin">Administrador</option>
+              <option value="viewer">Consulta</option>
+            </select>
+          </label>
+          <label>
+            Estado
+            <select
+              value={activeFilter}
+              onChange={(e) => setActiveFilter(e.target.value)}
+            >
+              <option value="">Todos los estados</option>
+              <option value="active">Activo</option>
+              <option value="inactive">Inactivo</option>
+            </select>
+          </label>
+        </div>
         <div className="table-scroll">
           <table>
             <thead>
@@ -409,7 +471,10 @@ export function Users() {
             </thead>
             <tbody>
               {visible.map((u) => (
-                <tr key={u.id}>
+                <tr
+                  key={u.id}
+                  className={u.id === user.id ? "current-account" : ""}
+                >
                   <td>
                     <strong>{u.name}</strong>
                     {u.id === user.id && (
@@ -428,7 +493,12 @@ export function Users() {
                     </Badge>
                   </td>
                   <td>
-                    <button className="text-link" onClick={() => edit(u)}>
+                    <button
+                      className="btn small"
+                      aria-label={`Editar usuario ${u.name}`}
+                      disabled={saving}
+                      onClick={() => edit(u)}
+                    >
                       Editar
                     </button>
                   </td>
@@ -439,7 +509,7 @@ export function Users() {
         </div>
         <Pagination
           page={page}
-          count={data.users.length}
+          count={accounts.length}
           size={size}
           onChange={setPage}
         />
@@ -466,7 +536,7 @@ export function Users() {
         <Modal
           title={editing ? "Editar usuario" : "Nuevo usuario"}
           onClose={() => {
-            if (!busy) setOpen(false);
+            if (!busy && !saving && !deleting) setOpen(false);
           }}
         >
           <form
@@ -548,20 +618,65 @@ export function Users() {
                 : "Cuenta de demostración sin contraseña, disponible en el selector del menú lateral."}
             </p>
             <div className="modal-actions">
+              {editing && user.role === "admin" && (
+                <button
+                  type="button"
+                  className="btn danger user-delete"
+                  disabled={busy || saving || editing.id === user.id}
+                  aria-describedby={
+                    editing.id === user.id ? "user-delete-help" : undefined
+                  }
+                  onClick={() => setDeleting(editing)}
+                >
+                  <Trash2 size={16} />
+                  Eliminar usuario
+                </button>
+              )}
               <button
                 type="button"
                 className="btn"
-                disabled={busy}
+                disabled={busy || saving}
                 onClick={() => setOpen(false)}
               >
                 Cancelar
               </button>
-              <button className="btn primary" disabled={busy}>
+              <button className="btn primary" disabled={busy || saving}>
                 {busy ? "Guardando…" : "Guardar usuario"}
               </button>
             </div>
+            {editing?.id === user.id && (
+              <p id="user-delete-help" className="fine-print">
+                No puedes eliminar la cuenta de tu sesión actual.
+              </p>
+            )}
           </form>
         </Modal>
+      )}
+      {deleting && (
+        <Confirm
+          title="Eliminar usuario"
+          label="Eliminar usuario"
+          danger
+          onClose={() => setDeleting(null)}
+          onConfirm={async () => {
+            await update(
+              (d) => d,
+              "Usuario eliminado. Sus sesiones se han cerrado.",
+              { type: "deleteUser", id: deleting.id },
+            );
+            setOpen(false);
+            setEditing(null);
+          }}
+        >
+          <p>
+            ¿Eliminar la cuenta de <strong>{deleting.name}</strong> (
+            {deleting.email})?
+          </p>
+          <p>
+            Esta acción no se puede deshacer y cerrará sus sesiones. Se
+            conservan los datos de asistencia, las importaciones y la auditoría.
+          </p>
+        </Confirm>
       )}
     </>
   );

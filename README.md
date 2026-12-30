@@ -8,6 +8,21 @@ de Excel, indicadores) y [docs/](docs/) (análisis y diseño).
 
 ## Cómo se desarrolla
 
+### Diseño y recorrido de Neus
+
+La interfaz usa el fondo de fibra y el logo transparente de la guía de Nettplus,
+con tarjetas de vidrio y navegación adaptada a celular. Los ejemplos visuales no
+se convierten en datos: el resumen muestra marcaciones reales del conjunto
+cargado; puntualidad y ausencias siguen identificadas como estimaciones DEMO.
+
+Al iniciar la API se aplica `003_neus_tutorial.sql`. Las cuentas existentes quedan
+con la bienvenida desactivada; las cuentas creadas después la reciben una sola
+vez. El estado se guarda en PostgreSQL, incluso si se cambia de navegador.
+Cerrar u omitir el recorrido consume esa bienvenida. Se puede repetir con
+**Ayuda · Ver tutorial** (ambos roles) o desde **Configuración** (administrador).
+El recorrido solo visita módulos permitidos para cada rol y no modifica datos.
+No borres el volumen de PostgreSQL para activar esta función.
+
 - **Go y Node corren directamente en tu computadora**, con las versiones fijadas
   en [mise.toml](mise.toml) (Go 1.24, Node 22) para que todo el equipo use las
   mismas.

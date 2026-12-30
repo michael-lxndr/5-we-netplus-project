@@ -18,7 +18,9 @@ export async function api<T>(
   const response = await fetch(`/api${path}`, {
     method,
     signal:
-      path.startsWith("/auth/") || path === "/session"
+      path.startsWith("/auth/") ||
+      path === "/session" ||
+      path === "/tutorial/claim"
         ? AbortSignal.timeout(15000)
         : undefined,
     credentials: "same-origin",
@@ -66,6 +68,7 @@ export interface Session {
 export type ApiCommand =
   | { type: "rules"; rules: Rules }
   | { type: "reset"; mode: "seed" | "clear" }
+  | { type: "deleteUser"; id: string }
   | {
       type: "user";
       user: Omit<DemoUser, "id"> & { id?: string };
@@ -79,6 +82,10 @@ export async function commandApi(
     return api<AppData>("/rules", "PUT", { rules: command.rules, revision });
   if (command.type === "reset")
     return api<AppData>("/reset", "POST", { mode: command.mode, revision });
+  if (command.type === "deleteUser")
+    return api<AppData>(`/users/${encodeURIComponent(command.id)}`, "DELETE", {
+      revision,
+    });
   return api<AppData>("/users", "POST", {
     user: command.user,
     password: command.password,
