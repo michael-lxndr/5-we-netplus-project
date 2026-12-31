@@ -74,6 +74,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/users", s.adminOnly(s.handleUsers))
 	mux.HandleFunc("DELETE /api/users/{id}", s.adminOnly(s.handleDeleteUser))
 	mux.HandleFunc("POST /api/imports", s.adminOnly(s.handleImports))
+	mux.HandleFunc("GET /api/imports/{id}/file", s.adminOnly(s.handleOriginal))
+	mux.HandleFunc("GET /api/backup", s.adminOnly(s.handleBackup))
+	mux.HandleFunc("POST /api/backup/restore", s.adminOnly(s.handleRestore))
+	mux.HandleFunc("POST /api/exports", s.authenticated(s.handleExportEvent))
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusNotFound, "La operación solicitada no existe.")
 	})
@@ -199,5 +203,15 @@ func (s *Server) mutate(r *http.Request, revision *int64, fn func(tx txn) error)
 	if revision == nil {
 		return store.ErrConflict
 	}
-	return s.st.Do(r.Context(), revision, fn)
+	return s.st.Do(r.Context(), revision, func(tx txn) error {
+		var allowed bool
+		if err := tx.QueryRow(r.Context(), `SELECT EXISTS (SELECT 1 FROM sessions s JOIN users u ON u.id=s.user_id
+			WHERE s.token_hash=$1 AND s.expires_at>now() AND u.active AND u.role='admin')`, hashToken(sessionToken(r))).Scan(&allowed); err != nil {
+			return err
+		}
+		if !allowed {
+			return fail(http.StatusForbidden, "Tu sesión ya no permite modificar datos. Inicia sesión nuevamente.")
+		}
+		return fn(tx)
+	})
 }

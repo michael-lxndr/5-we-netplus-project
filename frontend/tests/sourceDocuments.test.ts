@@ -11,6 +11,87 @@ import {
 } from "../src/services/sourceDocuments";
 
 describe("Reportes complementarios", () => {
+  it("actualiza horas y aprobación manteniendo una sola versión vigente", () => {
+    const data = emptyData();
+    const hours: SheetData = {
+      name: "Octubre",
+      rows: [
+        [
+          "ID",
+          "Nombres",
+          "Departamento",
+          "Horas Suplementarias",
+          "Horas Extras",
+        ],
+        ["0001", "Persona Prueba", "Pruebas", "01:00", "10:00"],
+      ],
+    };
+    const first = validateDocument(hours, 0, "hours", data, "2026-10");
+    const saved = commitDocument(
+      data,
+      data.users[0],
+      "horas.xlsx",
+      hours.name,
+      first,
+    );
+    hours.rows[1][4] = "12:00";
+    const change = validateDocument(hours, 0, "hours", saved, "2026-10");
+    expect(change).toMatchObject({ valid: 1, updated: 1, duplicates: 0 });
+    const next = commitDocument(
+      saved,
+      data.users[0],
+      "horas.xlsx",
+      hours.name,
+      change,
+    );
+    expect(next.sourceHours).toHaveLength(1);
+    expect(next.sourceHours[0].extra).toBe(720);
+    expect(validateDocument(hours, 0, "hours", next, "2026-10")).toMatchObject({
+      valid: 0,
+      duplicates: 1,
+      updated: 0,
+    });
+    const permits: SheetData = {
+      name: "Permisos",
+      rows: [
+        [
+          "ID",
+          "Nombres",
+          "Hora Entrada",
+          "Hora Salida",
+          "Código de pago",
+          "Estado de aprobación",
+        ],
+        [
+          "0001",
+          "Persona Prueba",
+          "2026-10-01 08:00:00",
+          "2026-10-01 10:00:00",
+          "Personal",
+          "Rechazado",
+        ],
+      ],
+    };
+    const initial = commitDocument(
+      data,
+      data.users[0],
+      "permisos.xlsx",
+      permits.name,
+      validateDocument(permits, 0, "permits", data),
+    );
+    permits.rows[1][5] = "Aprobado";
+    const validation = validateDocument(permits, 0, "permits", initial);
+    expect(validation.updated).toBe(1);
+    const result = commitDocument(
+      initial,
+      data.users[0],
+      "permisos.xlsx",
+      permits.name,
+      validation,
+    );
+    expect(result.permits).toHaveLength(1);
+    expect(result.permits[0].approval).toBe("Aprobado");
+  });
   it("detecta permisos y conserva solo los campos necesarios sin detalles personales", () => {
     const sheet: SheetData = {
       name: "20261026",

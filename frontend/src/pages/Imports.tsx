@@ -658,7 +658,10 @@ export default function Imports() {
                   {result.valid === 1 ? "fila válida" : "filas válidas"}
                 </strong>{" "}
                 con {recordCount}{" "}
-                {recordCount === 1 ? "registro nuevo" : "registros nuevos"}.
+                {recordCount === 1 ? "registro válido" : "registros válidos"}.
+                {"updated" in result &&
+                  result.updated > 0 &&
+                  ` ${result.updated} reemplazarán su versión vigente; se conservará el historial anterior.`}
               </>
             ) : (
               "Esta revisión no agregará registros nuevos."

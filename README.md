@@ -225,18 +225,136 @@ VS Code detecta Go y TypeScript directamente; instala las extensiones **Go** y
 
 ## Respaldo de la base de datos (con Docker)
 
+Para el respaldo completo, incluidos usuarios y auditoría, usa el formato binario
+de PostgreSQL. Estos comandos funcionan en PowerShell y evitan redirecciones
+que pueden alterar archivos binarios:
+
 ```powershell
-docker compose exec postgres pg_dump -U netplus -d netplus > backup.sql
-docker compose exec -T postgres psql -U netplus -d netplus < backup.sql
+docker compose exec -T postgres pg_dump -U netplus -d netplus -Fc -f /tmp/nettplus.backup
+docker compose cp postgres:/tmp/nettplus.backup ./nettplus.backup
 ```
 
-## Despliegue como servidor
+Para restaurar, crea primero una base nueva y vacía para revisar el resultado:
 
-Pendiente. El despliegue (binario Go + frontend compilado detrás de HTTPS) se
-definirá en una iteración posterior. Vercel (`frontend/vercel.json`) sirve
-solo la interfaz: la API en Go y PostgreSQL no se publican allí. Para iniciar
-sesión, el despliegue debe conectar `/api` con el servidor. Un frontend sin API
-muestra el acceso desconectado y no permite entrar mediante una demo.
+```powershell
+docker compose exec -T postgres createdb -U netplus netplus_restaurada
+docker compose cp ./nettplus.backup postgres:/tmp/nettplus.backup
+docker compose exec -T postgres pg_restore -U netplus -d netplus_restaurada --no-owner --no-privileges /tmp/nettplus.backup
+```
+
+Usa el usuario y nombre de base de tu instalación si son diferentes. El archivo
+contiene información protegida; guárdalo fuera del repositorio.
+
+En **Configuración → Respaldos de asistencia**, el administrador también puede
+descargar/restaurar un JSON con marcaciones, directorio, importaciones, Excel
+originales y versiones sustituidas. Esta opción **no incluye usuarios,
+contraseñas, sesiones ni la auditoría existente**. Restaurar reemplaza la
+asistencia y conserva las cuentas y sesiones actuales. Se valida el contenido y
+la revisión del conjunto antes de confirmar la transacción. Límite de
+restauración: 64 MiB; para respaldos mayores utiliza PostgreSQL.
+
+## Despliegue académico: Render + Supabase + Vercel
+
+El entorno remoto utiliza exclusivamente datos ficticios. Docker continúa
+disponible para desarrollo local; los visitantes del sitio no necesitan
+instalarlo ni mantener encendida una computadora.
+
+| Componente | Configuración |
+|---|---|
+| API | Render, servicio `nettplus-api-demo`, Go, plan Free, Virginia |
+| Repositorio | `michael-lxndr/5-we-netplus-project` |
+| Rama inicial de la demo | `feature/rediseno-glass-neus` (cambiar a `main` tras revisar y fusionar) |
+| Root Directory en Render | `backend` |
+| Build Command | `go build -o nettplus-api ./cmd/api` |
+| Start Command | `./nettplus-api` |
+| Health Check | `/api/health` |
+| PostgreSQL | Supabase, proyecto `nettplus-demo`, región `us-east-1` |
+| Frontend | Vercel Hobby; Vite, `npm ci`, `npm run build`, salida `dist`; publicación por CLI desde `frontend` con Root Directory vacío |
+
+La API está en <https://nettplus-api-demo.onrender.com>. Las migraciones SQL
+embebidas se aplican al iniciar cada versión de la API. No vuelvas a ejecutar
+las migraciones históricas manualmente en una instalación existente.
+
+Variables de Render (los valores secretos se cargan en el panel, nunca en Git):
+
+| Variable | Valor/uso |
+|---|---|
+| `DATABASE_URL` | URI del **Session pooler** de Supabase, puerto 5432, `sslmode=require` |
+| `DB_SCHEMA` | `nettplus`, esquema privado; no exponerlo mediante la Data API |
+| `APP_MODE` | `demo` |
+| `COOKIE_SECURE` | `true` |
+| `SEED_DEMO` | `true`, solo para inicializar una base nueva con datos ficticios |
+| `ADMIN_EMAIL` / `ADMIN_PASSWORD` | Cuenta administradora inicial; contraseña aleatoria privada |
+| `VIEWER_EMAIL` / `VIEWER_PASSWORD` | Cuenta de consulta inicial; contraseña diferente |
+| `ALLOWED_ORIGINS` | URL HTTPS exacta del frontend publicado, sin ruta; varios orígenes separados por comas |
+| `LOGIN_MAX_ATTEMPTS` | `5` |
+
+Render define `PORT`; el servidor escucha en todas las interfaces. `APP_PORT`
+queda como compatibilidad local. En Supabase, copia el host del pooler desde
+**Connect → Direct → Session pooler**: no lo deduzcas a partir de la región.
+El pool de la API limita sus conexiones a cuatro. Se utiliza un rol propio de
+la aplicación, sin permisos de superusuario, creación de bases ni creación de
+roles, propietario únicamente del esquema `nettplus`.
+
+`frontend/vercel.json` dirige `/api/*` hacia Render antes de resolver las rutas
+React. El navegador mantiene un único origen y cookies `HttpOnly`, `Secure` y
+`SameSite=Strict`; no necesita claves de Supabase ni contraseñas de base de
+datos. Añade el dominio definitivo y cada preview que vayas a probar a
+`ALLOWED_ORIGINS`; no habilites todos los orígenes con un comodín.
+
+Antes de dar por publicado el cambio: subir el commit revisado, desplegar ese
+commit en ambos servicios, comprobar `/api/health` a través del dominio de
+Vercel, iniciar sesión, importar un Excel de prueba y volver a entrar para
+comprobar la persistencia. Verificar los roles admin/consulta y la descarga de
+reportes. Render tiene auto-deploy desactivado inicialmente para no publicar
+cambios sin revisar; utilizar **Manual Deploy → Deploy latest commit** después
+del push. El frontend debe conectarse al repositorio del equipo, sin crear una
+copia alternativa del código.
+
+El proyecto de Vercel es **nettplus-demo** en el equipo **Axel**, scope
+`axel-c6c1`. Está configurado con Vite y Node 22.x. El repositorio pertenece a
+la cuenta personal de Michael: Vercel exige ser propietario para conectarlo
+directamente por Git. La cuenta colaboradora publica mediante la CLI oficial
+desde su checkout, sin duplicar el repositorio:
+
+```powershell
+cd frontend
+npx vercel@69.12.0 login
+npx vercel@69.12.0 link --yes --scope axel-c6c1 --project nettplus-demo
+npm run build
+npx vercel@69.12.0 deploy --prod --scope axel-c6c1 --project nettplus-demo
+```
+
+Para este flujo, **Root Directory queda vacío** porque la CLI se ejecuta dentro
+de `frontend`. Si en el futuro el propietario conecta el repositorio completo
+por Git, debe cambiar Root Directory a `frontend`. `vercel.json` conserva los
+comandos y el proxy. Añadir el dominio realmente publicado a `ALLOWED_ORIGINS`
+en Render y comprobar el login antes de dar por terminada la publicación.
+La compilación definitiva se ejecuta en Vercel. Este flujo evita depender de
+permisos para crear enlaces simbólicos de los builders de Vercel en Windows.
+
+### Límites del entorno gratuito y alcance
+
+Render Free puede suspender la API tras inactividad y tardar alrededor de un
+minuto en reactivarla. El login espera hasta 90 segundos al comprobar conexión.
+Los originales se conservan en PostgreSQL para sobrevivir a reinicios; consumen
+cuota de Supabase. Respaldar periódicamente y vigilar almacenamiento y tráfico.
+No se promete disponibilidad permanente ni capacidad de producción con estos planes.
+
+El MVP incluye Excel de marcaciones, permisos y horas consolidadas; validación y
+duplicados; actualización del permiso o consolidado vigente con archivo de sus
+versiones previas; consultas y filtros; horas de pares completos de entrada y
+salida; reportes Excel/PDF/CSV; roles, usuarios, auditoría y recorrido de Neus.
+El Excel original se descarga desde el detalle de la importación por un admin.
+La auditoría de exportación registra la solicitud enviada desde la interfaz;
+no acredita que el navegador haya guardado físicamente el archivo.
+
+Las estimaciones de puntualidad/ausencias siguen siendo DEMO y requieren
+validación de jornadas, vigencia laboral, feriados y cobertura de Nettplus. El
+plan técnico completo contempla workers/Redis para cargas grandes,
+configuración/publicación de dashboards y pruebas de carga adicionales: estas
+funciones no están terminadas y no se presentan como cubiertas. Tampoco se
+implementan nómina, pagos, descuentos ni aprobación interna de permisos.
 
 ## Contribuir
 

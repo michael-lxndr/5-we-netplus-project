@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, useRef, useEffect } from "react";
 import {
   Plus,
   Search,
@@ -15,6 +15,7 @@ import { createDemo, emptyData } from "../domain/demo";
 import { withAudit } from "../services/storage";
 import { tableExport, downloadBytes } from "../services/reports";
 import type { DemoUser, Role, Rules } from "../domain/types";
+import { api, recordExport, type AttendanceBackup } from "../services/api";
 import {
   Badge,
   Card,
@@ -37,6 +38,9 @@ export function Settings() {
     null,
   );
   const dirty = JSON.stringify(rules) !== JSON.stringify(data.rules);
+  useEffect(() => {
+    setRules({ ...data.rules, weekdays: [...data.rules.weekdays] });
+  }, [JSON.stringify(data.rules)]);
   const labels = [
     "Domingo",
     "Lunes",
@@ -74,7 +78,7 @@ export function Settings() {
               : "Limpieza de datos",
             confirm === "seed"
               ? `${next.employees.length} colaboradores ficticios cargados.`
-              : "Se eliminaron colaboradores, marcaciones e importaciones de este navegador.",
+              : "Se eliminaron colaboradores, marcaciones e importaciones del servidor.",
           );
         },
         confirm === "seed"
@@ -92,7 +96,7 @@ export function Settings() {
     <>
       <PageHeading
         title="Configuración"
-        subtitle="Parámetros de demostración y administración de los datos locales."
+        subtitle="Parámetros de demostración y administración de los datos de asistencia."
       />
       <Card className="tutorial-settings">
         <Neus
@@ -228,7 +232,7 @@ export function Settings() {
         title="Datos de demostración"
         subtitle={
           mode === "local"
-            ? "Los cambios se guardan en el servidor local."
+            ? "Los cambios se guardan en el servidor y afectan al espacio compartido."
             : "Los cambios afectan únicamente a este navegador."
         }
       >
@@ -263,6 +267,7 @@ export function Settings() {
           </button>
         </div>
       </Card>
+      <BackupTools />
       {confirm && (
         <Confirm
           title={
@@ -288,11 +293,139 @@ export function Settings() {
               ? "Los nuevos parámetros se aplicarán a todos los indicadores y reportes. Permanecerán identificados como estimaciones de demostración."
               : confirm === "seed"
                 ? "Se reemplazarán las importaciones y las marcaciones actuales por el conjunto ficticio original."
-                : "Se eliminarán los datos de asistencia guardados en este navegador. Esta operación no se puede deshacer."}
+                : "Se eliminarán los datos de asistencia del servidor. Descarga un respaldo antes de continuar. Esta operación no se puede deshacer."}
           </p>
         </Confirm>
       )}
     </>
+  );
+}
+
+function BackupTools() {
+  const { update, notify, saving, setFilters } = useApp();
+  const fileInput = useRef<HTMLInputElement>(null);
+  const [backup, setBackup] = useState<AttendanceBackup | null>(null);
+  const [busy, setBusy] = useState(false);
+  return (
+    <Card
+      title="Respaldos de asistencia"
+      subtitle="Incluye marcaciones, permisos, horas, originales y versiones anteriores. Conserva las cuentas actuales al restaurar."
+    >
+      <div className="data-action">
+        <div>
+          <strong>Guardar un respaldo</strong>
+          <p>
+            Descarga un archivo JSON. Consérvalo en un lugar privado; contiene
+            los datos de asistencia. Las contraseñas y las sesiones no se
+            exportan.
+          </p>
+        </div>
+        <button
+          className="btn"
+          disabled={busy || saving}
+          onClick={async () => {
+            setBusy(true);
+            try {
+              const result = await api<AttendanceBackup>("/backup");
+              downloadBytes(
+                new TextEncoder().encode(JSON.stringify(result)),
+                `nettplus-respaldo-${new Date().toISOString().slice(0, 10)}.json`,
+                "application/json",
+              );
+              notify("Respaldo de asistencia descargado.");
+            } catch (error) {
+              notify(
+                error instanceof Error
+                  ? error.message
+                  : "No se pudo generar el respaldo.",
+                true,
+              );
+            } finally {
+              setBusy(false);
+            }
+          }}
+        >
+          {busy ? "Preparando…" : "Descargar respaldo"}
+        </button>
+      </div>
+      <div className="data-action">
+        <div>
+          <strong>Restaurar un respaldo</strong>
+          <p>
+            Reemplaza la asistencia actual, tras pedir confirmación. Conserva
+            usuarios, contraseñas, sesiones y auditoría.
+          </p>
+        </div>
+        <input
+          ref={fileInput}
+          type="file"
+          accept=".json,application/json"
+          hidden
+          aria-label="Seleccionar respaldo de asistencia"
+          onChange={async (event) => {
+            const file = event.target.files?.[0];
+            event.target.value = "";
+            if (!file) return;
+            try {
+              if (file.size > 64 * 1024 * 1024)
+                throw new Error("El respaldo supera los 64 MB admitidos.");
+              const parsed = JSON.parse(await file.text()) as AttendanceBackup;
+              if (
+                parsed.format !== "nettplus-attendance-v1" ||
+                !parsed.data ||
+                !Array.isArray(parsed.data.punches) ||
+                !Array.isArray(parsed.data.employees)
+              )
+                throw new Error(
+                  "Selecciona un respaldo de asistencia generado por Nettplus.",
+                );
+              setBackup(parsed);
+            } catch (error) {
+              notify(
+                error instanceof Error
+                  ? error.message
+                  : "No se pudo leer el respaldo.",
+                true,
+              );
+            }
+          }}
+        />
+        <button
+          className="btn danger-outline"
+          disabled={saving || busy}
+          onClick={() => fileInput.current?.click()}
+        >
+          Seleccionar respaldo
+        </button>
+      </div>
+      {backup && (
+        <Confirm
+          title="Restaurar respaldo de asistencia"
+          label="Reemplazar asistencia"
+          danger
+          onClose={() => setBackup(null)}
+          onConfirm={async () => {
+            await update((d) => d, "Asistencia restaurada.", {
+              type: "restore",
+              backup,
+            });
+            const { defaultFilters } = await import("../domain/attendance");
+            setFilters(defaultFilters(backup.data));
+            setBackup(null);
+          }}
+        >
+          <p>
+            Se reemplazará la asistencia con el respaldo del {backup.createdAt}:{" "}
+            <strong>
+              {backup.data.employees.length} colaboradores y{" "}
+              {backup.data.punches.length} marcaciones
+            </strong>
+            . Descarga primero un respaldo del estado actual si deseas
+            conservarlo.
+          </p>
+        </Confirm>
+      )}
+    </Card>
   );
 }
 
@@ -413,14 +546,14 @@ export function Users() {
         <ShieldCheck size={20} />
         <span>
           {mode === "local"
-            ? "Sesiones autenticadas en el servidor local. Los permisos se verifican en cada operación. Al cambiar la contraseña o el rol se cierran las sesiones de esa cuenta."
+            ? "Sesiones autenticadas en el servidor. Los permisos se verifican en cada operación. Al cambiar la contraseña o el rol se cierran las sesiones de esa cuenta."
             : "Modo demostración: el selector permite probar permisos del navegador, sin autenticación de servidor."}
         </span>
       </div>
       <Card
         title={
           mode === "local"
-            ? "Usuarios del servidor local"
+            ? "Usuarios del servidor"
             : "Usuarios de demostración"
         }
         subtitle={`${data.users.length} cuentas · Sesión actual: ${user.name}`}
@@ -761,6 +894,19 @@ export function Audit() {
         `Nettplus_Auditoria_${dateFrom || "inicio"}_${dateTo || "fin"}.xlsx`,
         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
       );
+      if (
+        !(await recordExport("auditoria", "xlsx", {
+          from: dateFrom,
+          to: dateTo,
+          department: "",
+        }))
+      ) {
+        notify(
+          "Archivo descargado. No se pudo registrar la exportación en auditoría.",
+          true,
+        );
+        return;
+      }
       notify("Auditoría exportada a Excel con los filtros seleccionados.");
     } catch (e) {
       notify(`No se pudo exportar: ${String(e)}`, true);
@@ -774,7 +920,7 @@ export function Audit() {
         title="Auditoría e historial"
         subtitle={
           mode === "local"
-            ? "Sesiones, importaciones y cambios registrados por el servidor local."
+            ? "Sesiones, importaciones y cambios registrados por el servidor."
             : "Trazabilidad de las operaciones realizadas en este navegador."
         }
       >

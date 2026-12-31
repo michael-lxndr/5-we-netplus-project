@@ -109,6 +109,11 @@ func (s *Store) Read(ctx context.Context) (*domain.AppData, error) {
 		return nil, err
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
+	return readData(ctx, tx)
+}
+
+func readData(ctx context.Context, tx pgx.Tx) (*domain.AppData, error) {
+	var err error
 
 	d := &domain.AppData{
 		Version: 1, Employees: []domain.Employee{}, Punches: []domain.Punch{}, Imports: []domain.ImportLog{},
@@ -161,7 +166,7 @@ func (s *Store) Read(ctx context.Context) (*domain.AppData, error) {
 		return nil, rows.Err()
 	}
 
-	rows, err = tx.Query(ctx, `SELECT id, kind, file, sheet, created_at, user_name, row_count, valid, duplicates, invalid, warnings, issues
+	rows, err = tx.Query(ctx, `SELECT id, kind, file, sheet, created_at, user_name, row_count, valid, duplicates, invalid, warnings, issues, updated, workbook_hash IS NOT NULL
 		FROM imports ORDER BY created_at DESC, seq DESC`)
 	if err != nil {
 		return nil, err
@@ -171,7 +176,7 @@ func (s *Store) Read(ctx context.Context) (*domain.AppData, error) {
 		var kind *string
 		var issues []byte
 		if err := rows.Scan(&l.ID, &kind, &l.File, &l.Sheet, &l.At, &l.User, &l.Rows, &l.Valid, &l.Duplicates,
-			&l.Invalid, &l.Warnings, &issues); err != nil {
+			&l.Invalid, &l.Warnings, &issues, &l.Updated, &l.HasOriginal); err != nil {
 			return nil, err
 		}
 		l.Kind, l.At = deref(kind), l.At.UTC()

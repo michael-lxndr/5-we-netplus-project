@@ -2,7 +2,10 @@ package api
 
 import (
 	"encoding/base64"
+	"errors"
+	"github.com/jackc/pgx/v5"
 	"math"
+	"mime"
 	"net/http"
 	"regexp"
 	"unicode/utf8"
@@ -112,7 +115,10 @@ func (s *Server) handleImports(w http.ResponseWriter, r *http.Request, user *dom
 			if v.Total == 0 {
 				return fail(http.StatusBadRequest, "La hoja seleccionada no contiene datos.")
 			}
-			return store.CommitDocument(ctx, tx, user.Name, in.Filename, sheet.Name, v)
+			if err := store.CommitDocument(ctx, tx, user.Name, in.Filename, sheet.Name, v); err != nil {
+				return err
+			}
+			return store.SaveWorkbook(ctx, tx, bytes)
 		}
 		v, err := excel.ValidateSheet(sheet, header, cols, existing)
 		if err != nil {
@@ -121,11 +127,30 @@ func (s *Server) handleImports(w http.ResponseWriter, r *http.Request, user *dom
 		if v.Total == 0 {
 			return fail(http.StatusBadRequest, "La hoja seleccionada no contiene datos.")
 		}
-		return store.CommitAttendance(ctx, tx, user.Name, in.Filename, sheet.Name, v)
+		if err := store.CommitAttendance(ctx, tx, user.Name, in.Filename, sheet.Name, v); err != nil {
+			return err
+		}
+		return store.SaveWorkbook(ctx, tx, bytes)
 	})
 	if err != nil {
 		respondError(w, err)
 		return
 	}
 	s.sendData(w, r, user)
+}
+
+func (s *Server) handleOriginal(w http.ResponseWriter, r *http.Request, user *domain.User) {
+	name, content, err := s.st.Workbook(r.Context(), r.PathValue("id"))
+	if errors.Is(err, pgx.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "Esta carga no tiene un archivo original disponible.")
+		return
+	}
+	if err != nil {
+		respondError(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": name}))
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(content)
 }

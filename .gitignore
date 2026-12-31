@@ -8,3 +8,5 @@ data/
 frontend/.vercel/
 frontend/.reference/
 *.tsbuildinfo
+*.backup
+nettplus-respaldo*.json

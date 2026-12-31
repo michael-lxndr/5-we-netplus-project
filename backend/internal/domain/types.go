@@ -59,18 +59,20 @@ type ImportIssue struct {
 }
 
 type ImportLog struct {
-	Kind       string        `json:"kind,omitempty"` // "permits" | "hours"; vacío = asistencia
-	ID         string        `json:"id"`
-	File       string        `json:"file"`
-	Sheet      string        `json:"sheet"`
-	At         time.Time     `json:"at"`
-	User       string        `json:"user"`
-	Rows       int           `json:"rows"`
-	Valid      int           `json:"valid"`
-	Duplicates int           `json:"duplicates"`
-	Invalid    int           `json:"invalid"`
-	Warnings   int           `json:"warnings"`
-	Issues     []ImportIssue `json:"issues"`
+	Kind        string        `json:"kind,omitempty"` // "permits" | "hours"; vacío = asistencia
+	ID          string        `json:"id"`
+	File        string        `json:"file"`
+	Sheet       string        `json:"sheet"`
+	At          time.Time     `json:"at"`
+	User        string        `json:"user"`
+	Rows        int           `json:"rows"`
+	Valid       int           `json:"valid"`
+	Duplicates  int           `json:"duplicates"`
+	Invalid     int           `json:"invalid"`
+	Warnings    int           `json:"warnings"`
+	Updated     int           `json:"updated,omitempty"`
+	HasOriginal bool          `json:"hasOriginal,omitempty"`
+	Issues      []ImportIssue `json:"issues"`
 }
 
 type User struct {
