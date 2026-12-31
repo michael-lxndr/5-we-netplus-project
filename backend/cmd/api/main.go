@@ -120,7 +120,8 @@ func main() {
 		AllowedOrigins:  envList("ALLOWED_ORIGINS"),
 	})
 
-	addr := ":" + env("APP_PORT", "8080")
+	// Render publica el puerto indicado por PORT; APP_PORT conserva el desarrollo local.
+	addr := ":" + env("PORT", env("APP_PORT", "8080"))
 	log.Printf("Netplus API escuchando en %s (modo %s)", addr, mode)
 	server := &http.Server{
 		Addr:              addr,

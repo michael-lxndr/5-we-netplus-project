@@ -35,6 +35,8 @@ export interface ImportLog {
   duplicates: number;
   invalid: number;
   warnings: number;
+  updated?: number;
+  hasOriginal?: boolean;
   issues: ImportIssue[];
 }
 export interface DemoUser {
@@ -112,6 +114,7 @@ export interface AttendanceDay {
   punches: Punch[];
   lateMinutes: number | null;
   incomplete: boolean;
+  workedMinutes: number | null;
 }
 export interface EmployeeSummary {
   employee: Employee;

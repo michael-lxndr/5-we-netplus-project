@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Download, FileDown, FileSpreadsheet } from "lucide-react";
 import { useApp } from "../context/AppContext";
+import { recordExport } from "../services/api";
 import {
   analyze,
   dateLabel,
@@ -112,6 +113,19 @@ export default function Reports() {
             ? "text/csv;charset=utf-8"
             : "application/pdf",
       );
+      if (
+        !(await recordExport(
+          mode === "monthly" ? "mensual" : "diario",
+          type === "excel" ? "xlsx" : type,
+          filters,
+        ))
+      ) {
+        notify(
+          "Reporte descargado. No se pudo registrar la exportación en auditoría.",
+          true,
+        );
+        return;
+      }
       notify(
         `Reporte ${type === "excel" ? "Excel" : type.toUpperCase()} exportado con los filtros seleccionados.`,
       );

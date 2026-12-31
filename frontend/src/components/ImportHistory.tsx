@@ -4,11 +4,13 @@ import { useApp } from "../context/AppContext";
 import { importFeedback, number, timestampLabel } from "../domain/attendance";
 import type { ImportLog } from "../domain/types";
 import { downloadIssues } from "../services/reports";
+import { downloadOriginal } from "../services/api";
 import { Badge, Empty, Modal, Pagination, usePagination } from "./ui";
 
 export function ImportHistory({ compact = false }: { compact?: boolean }) {
   const { data, user, notify } = useApp();
   const [selected, setSelected] = useState<ImportLog | null>(null);
+  const [downloading, setDownloading] = useState(false);
   const { visible, page, setPage, size } = usePagination(
     data.imports,
     String(data.imports.length),
@@ -106,6 +108,36 @@ export function ImportHistory({ compact = false }: { compact?: boolean }) {
               <span>Con advertencias</span>
             </div>
           </div>
+          <p className="fine-print">
+            {selected.valid - (selected.updated ?? 0)} registros nuevos ·{" "}
+            {selected.updated ?? 0} actualizados.
+          </p>
+          {selected.hasOriginal && (
+            <div className="modal-actions">
+              <button
+                className="btn"
+                disabled={downloading}
+                onClick={async () => {
+                  setDownloading(true);
+                  try {
+                    await downloadOriginal(selected);
+                  } catch (error) {
+                    notify(
+                      error instanceof Error
+                        ? error.message
+                        : "No se pudo descargar el original.",
+                      true,
+                    );
+                  } finally {
+                    setDownloading(false);
+                  }
+                }}
+              >
+                <Download size={16} />
+                {downloading ? "Descargando…" : "Descargar Excel original"}
+              </button>
+            </div>
+          )}
           <IssueTable issues={selected.issues} />
           {selected.issues.length > 0 && (
             <div className="modal-actions">

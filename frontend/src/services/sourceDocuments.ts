@@ -18,6 +18,7 @@ export interface DocumentValidation {
   valid: number;
   duplicates: number;
   invalid: number;
+  updated: number;
   incomplete: number;
   issues: ImportIssue[];
 }
@@ -90,8 +91,8 @@ export const durationLabel = (minutes: number | null) =>
     ? "No informado"
     : `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, "0")}`;
 export const permitKey = (
-  p: Pick<Permit, "employeeId" | "from" | "to" | "category" | "approval">,
-) => [p.employeeId, p.from, p.to, p.category, p.approval].join("|");
+  p: Pick<Permit, "employeeId" | "from" | "to" | "category">,
+) => [p.employeeId, p.from, p.to, key(p.category)].join("|");
 export const hoursKey = (h: Pick<SourceHours, "employeeId" | "month">) =>
   `${h.employeeId}|${h.month}`;
 
@@ -149,14 +150,13 @@ export function validateDocument(
     valid: 0,
     duplicates: 0,
     invalid: 0,
+    updated: 0,
     incomplete: 0,
     issues: [],
   };
-  const seen = new Set(
-    kind === "permits"
-      ? data.permits.map(permitKey)
-      : data.sourceHours.map(hoursKey),
-  );
+  const seen = new Set<string>();
+  const permits = new Map(data.permits.map((p) => [permitKey(p), p]));
+  const hours = new Map(data.sourceHours.map((h) => [hoursKey(h), h]));
   for (let i = header + 1; i < sheet.rows.length; i++) {
     const row = sheet.rows[i];
     if (!row.some((v) => v !== null && String(v).trim())) continue;
@@ -216,7 +216,14 @@ export function validateDocument(
         importId: "",
       };
       const fingerprint = permitKey(record);
-      if (seen.has(fingerprint)) {
+      const old = permits.get(fingerprint);
+      const unchanged =
+        old &&
+        old.name === record.name &&
+        old.department === record.department &&
+        old.category === record.category &&
+        old.approval === record.approval;
+      if (seen.has(fingerprint) || unchanged) {
         result.duplicates++;
         result.issues.push({
           row: i + 1,
@@ -227,6 +234,10 @@ export function validateDocument(
         continue;
       }
       seen.add(fingerprint);
+      if (old) {
+        record.id = old.id;
+        result.updated++;
+      }
       result.permits.push(record);
     } else {
       const values = [
@@ -265,18 +276,30 @@ export function validateDocument(
         importId: "",
       };
       const fingerprint = hoursKey(record);
-      if (seen.has(fingerprint)) {
+      const old = hours.get(fingerprint);
+      const unchanged =
+        old &&
+        old.name === record.name &&
+        old.department === record.department &&
+        old.supplemental === record.supplemental &&
+        old.extra === record.extra &&
+        old.night === record.night;
+      if (seen.has(fingerprint) || unchanged) {
         result.duplicates++;
         result.issues.push({
           row: i + 1,
           column: "ID / Periodo",
           message:
-            "Ya existe un consolidado de esta persona para el mismo mes. Se conserva el registro anterior.",
+            "El consolidado es idéntico al registrado o se repite dentro de la hoja. No se volverá a agregar.",
           type: "duplicate",
         });
         continue;
       }
       seen.add(fingerprint);
+      if (old) {
+        record.id = old.id;
+        result.updated++;
+      }
       result.sourceHours.push(record);
     }
     result.valid++;
@@ -303,6 +326,7 @@ export function commitDocument(
     valid: result.valid,
     duplicates: result.duplicates,
     invalid: result.invalid,
+    updated: result.updated,
     warnings: 0,
     issues: result.issues,
   };
@@ -315,11 +339,17 @@ export function commitDocument(
           : "imported",
       imports: [log, ...data.imports],
       permits: [
-        ...data.permits,
+        ...data.permits.filter(
+          (p) =>
+            !result.permits.some((next) => permitKey(next) === permitKey(p)),
+        ),
         ...result.permits.map((p) => ({ ...p, importId: id })),
       ],
       sourceHours: [
-        ...data.sourceHours,
+        ...data.sourceHours.filter(
+          (h) =>
+            !result.sourceHours.some((next) => hoursKey(next) === hoursKey(h)),
+        ),
         ...result.sourceHours.map((h) => ({ ...h, importId: id })),
       ],
     },
@@ -327,6 +357,6 @@ export function commitDocument(
     result.kind === "permits"
       ? "Importación de permisos"
       : "Importación de horas informadas",
-    `${file} · ${result.valid} registros válidos · ${result.duplicates} duplicados · ${result.invalid} rechazados.`,
+    `${file} · ${result.valid - result.updated} nuevos · ${result.updated} actualizados · ${result.duplicates} duplicados · ${result.invalid} rechazados.`,
   );
 }

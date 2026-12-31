@@ -20,6 +20,8 @@ import {
   usePagination,
 } from "../components/ui";
 import { downloadBytes, excelReport } from "../services/reports";
+import { durationLabel } from "../services/sourceDocuments";
+import { recordExport } from "../services/api";
 
 export default function Employees() {
   const { data, filters, notify } = useApp();
@@ -53,6 +55,13 @@ export default function Employees() {
         `nettplus-colaboradores-${filters.month}.xlsx`,
         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
       );
+      if (!(await recordExport("colaboradores", "xlsx", filters))) {
+        notify(
+          "Lista descargada. No se pudo registrar la exportación en auditoría.",
+          true,
+        );
+        return;
+      }
       notify("La lista filtrada se ha exportado a Excel.");
     } catch (e) {
       notify(String(e), true);
@@ -215,6 +224,7 @@ export default function Employees() {
                   <th>Fecha</th>
                   <th>Entrada</th>
                   <th>Salida</th>
+                  <th>Horas trabajadas</th>
                   <th>Marcaciones</th>
                   <th>Novedad</th>
                 </tr>
@@ -225,6 +235,14 @@ export default function Employees() {
                     <td>{dateLabel(d.date)}</td>
                     <td>{d.entry?.slice(0, 5) ?? "Sin entrada"}</td>
                     <td>{d.exit?.slice(0, 5) ?? "Sin salida"}</td>
+                    <td>
+                      {durationLabel(d.workedMinutes)}
+                      {d.incomplete && (
+                        <small className="muted block">
+                          Solo pares completos
+                        </small>
+                      )}
+                    </td>
                     <td>
                       <details>
                         <summary>{d.punches.length} registros</summary>

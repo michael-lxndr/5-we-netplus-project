@@ -63,6 +63,7 @@ export function importFeedback(
     warnings?: number;
     incomplete?: number;
     issues?: ImportLog["issues"];
+    updated?: number;
   },
   phase: "preview" | "saved" = "saved",
 ): OperationFeedback {
@@ -96,7 +97,7 @@ export function importFeedback(
           : counts
             ? "Importación completada con novedades"
             : "¡Archivo cargado exitosamente!",
-      detail: `${phase === "preview" ? (valid === 1 ? "Se puede importar" : "Se pueden importar") : valid === 1 ? "Se guardó" : "Se guardaron"} ${valid} ${valid === 1 ? "fila válida" : "filas válidas"}.${counts ? ` ${counts}.` : ""}${phase === "preview" ? " Aún debes confirmar la carga." : ""}`,
+      detail: `${phase === "preview" ? (valid === 1 ? "Se puede importar" : "Se pueden importar") : valid === 1 ? "Se guardó" : "Se guardaron"} ${valid} ${valid === 1 ? "fila válida" : "filas válidas"}.${summary.updated ? ` ${valid - summary.updated} nuevos y ${summary.updated} actualizados; las versiones anteriores se conservan en el historial del servidor.` : ""}${counts ? ` ${counts}.` : ""}${phase === "preview" ? " Aún debes confirmar la carga." : ""}`,
     };
   }
   return {
@@ -278,6 +279,25 @@ export function attendanceDays(
         .sort();
       const entry = entries[0];
       const exit = exits.at(-1);
+      let pending: Punch | undefined;
+      let seconds = 0;
+      let pairs = 0;
+      let unmatched = false;
+      const clockSeconds = (value: string) =>
+        value.split(":").reduce((total, part) => total * 60 + Number(part), 0);
+      for (const mark of [...group].sort((a, b) =>
+        a.time.localeCompare(b.time),
+      )) {
+        if (mark.kind === "entrada") {
+          if (pending) unmatched = true;
+          pending = mark;
+        } else if (mark.kind === "salida" && pending) {
+          seconds += clockSeconds(mark.time) - clockSeconds(pending.time);
+          pairs++;
+          pending = undefined;
+        } else unmatched = true;
+      }
+      unmatched ||= !!pending;
       return {
         employee: employeeMap.get(group[0].employeeId)!,
         date: group[0].date,
@@ -291,7 +311,8 @@ export function attendanceDays(
                 minutes(entry) - minutes(rules.start) - rules.tolerance,
               )
             : null,
-        incomplete: !entry || !exit,
+        incomplete: !entry || !exit || unmatched,
+        workedMinutes: pairs ? Math.round(seconds / 60) : null,
       };
     })
     .sort(

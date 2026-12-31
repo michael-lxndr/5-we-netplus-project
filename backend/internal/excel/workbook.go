@@ -58,8 +58,8 @@ func classifyFormat(code string) numFmt {
 // ReadWorkbook lee todas las hojas de un .xlsx. No ejecuta fórmulas: sus celdas quedan vacías.
 func ReadWorkbook(data []byte) ([]Sheet, error) {
 	f, err := excelize.OpenReader(bytes.NewReader(data), excelize.Options{
-		UnzipSizeLimit:    1 << 30,
-		UnzipXMLSizeLimit: 512 << 20,
+		UnzipSizeLimit:    128 << 20,
+		UnzipXMLSizeLimit: 16 << 20,
 	})
 	if err != nil {
 		return nil, domain.InputError("El archivo no es un Excel válido o está dañado.")
@@ -95,30 +95,44 @@ func ReadWorkbook(data []byte) ([]Sheet, error) {
 
 	sheets := make([]Sheet, 0, len(names))
 	for _, name := range names {
-		raw, err := f.GetRows(name, excelize.Options{RawCellValue: true})
+		iterator, err := f.Rows(name)
 		if err != nil {
 			return nil, domain.InputError("No se pudo leer la hoja «" + name + "» del archivo.")
 		}
+		rows := [][]Cell{}
 		width := 0
-		for _, r := range raw {
+		for iterator.Next() {
+			r, err := iterator.Columns(excelize.Options{RawCellValue: true})
+			if err != nil {
+				_ = iterator.Close()
+				return nil, domain.InputError("No se pudo leer la hoja «" + name + "».")
+			}
+			if len(rows) >= maxRows || len(r) > maxCols {
+				_ = iterator.Close()
+				return nil, domain.InputError("El archivo supera el límite de 100.000 filas o 150 columnas por hoja.")
+			}
 			if len(r) > width {
 				width = len(r)
 			}
-		}
-		if len(raw) > maxRows || width > maxCols {
-			return nil, domain.InputError("El archivo supera el límite de 100.000 filas o 150 columnas por hoja.")
-		}
-		rows := make([][]Cell, len(raw))
-		for i, r := range raw {
-			row := make([]Cell, width)
+			row := make([]Cell, len(r))
 			for j, text := range r {
 				if text == "" {
 					continue
 				}
-				coord, _ := excelize.CoordinatesToCellName(j+1, i+1)
+				coord, _ := excelize.CoordinatesToCellName(j+1, len(rows)+1)
 				row[j] = convertCell(f, name, coord, text, date1904, formatOf)
 			}
-			rows[i] = row
+			rows = append(rows, row)
+		}
+		readErr := iterator.Error()
+		_ = iterator.Close()
+		if readErr != nil {
+			return nil, domain.InputError("No se pudo completar la lectura de «" + name + "».")
+		}
+		for i := range rows {
+			if len(rows[i]) < width {
+				rows[i] = append(rows[i], make([]Cell, width-len(rows[i]))...)
+			}
 		}
 		sheets = append(sheets, Sheet{Name: name, Rows: rows})
 	}

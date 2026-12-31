@@ -29,12 +29,15 @@ type DocValidation struct {
 	Valid       int
 	Duplicates  int
 	Invalid     int
+	Updated     int
 	Issues      []domain.ImportIssue
 }
 
 func PermitKey(p domain.Permit) string {
-	return strings.Join([]string{p.EmployeeID, p.From, p.To, p.Category, p.Approval}, "|")
+	return strings.Join([]string{p.EmployeeID, p.From, p.To, Normalize(p.Category)}, "|")
 }
+
+func sameMinutes(a, b *int) bool { return a == nil && b == nil || a != nil && b != nil && *a == *b }
 
 func HoursKey(employeeID, month string) string { return employeeID + "|" + month }
 
@@ -104,6 +107,7 @@ func ValidateDocument(sheet Sheet, header int, kind string, ex *Existing, month 
 	}
 
 	res := &DocValidation{Kind: kind, Permits: []domain.Permit{}, SourceHours: []domain.SourceHours{}, Issues: []domain.ImportIssue{}}
+	seen := map[string]bool{}
 	for i := header + 1; i < len(sheet.Rows); i++ {
 		row := sheet.Rows[i]
 		blank := true
@@ -166,7 +170,10 @@ func ValidateDocument(sheet Sheet, header int, kind string, ex *Existing, month 
 				From: from, To: to, Category: str("category"), Approval: str("approval"), SourceRow: i + 1,
 			}
 			key := PermitKey(record)
-			if _, dup := ex.PermitKeys[key]; dup {
+			old, exists := ex.Permits[key]
+			_, legacy := ex.PermitKeys[key]
+			unchanged := exists && old.Name == record.Name && old.Department == record.Department && old.Category == record.Category && old.Approval == record.Approval
+			if seen[key] || unchanged || legacy && !exists {
 				res.Duplicates++
 				res.Issues = append(res.Issues, domain.ImportIssue{
 					Row: i + 1, Column: "Permiso", Type: domain.IssueDuplicate,
@@ -174,7 +181,11 @@ func ValidateDocument(sheet Sheet, header int, kind string, ex *Existing, month 
 				})
 				continue
 			}
-			ex.PermitKeys[key] = struct{}{}
+			seen[key] = true
+			if exists {
+				record.ID = old.ID
+				res.Updated++
+			}
 			res.Permits = append(res.Permits, record)
 		} else {
 			names := []string{"supplemental", "extra", "night"}
@@ -197,15 +208,22 @@ func ValidateDocument(sheet Sheet, header int, kind string, ex *Existing, month 
 				Supplemental: values[0], Extra: values[1], Night: values[2], SourceRow: i + 1,
 			}
 			key := HoursKey(employeeID, month)
-			if _, dup := ex.HourKeys[key]; dup {
+			old, exists := ex.Hours[key]
+			_, legacy := ex.HourKeys[key]
+			unchanged := exists && old.Name == record.Name && old.Department == record.Department && sameMinutes(old.Supplemental, record.Supplemental) && sameMinutes(old.Extra, record.Extra) && sameMinutes(old.Night, record.Night)
+			if seen[key] || unchanged || legacy && !exists {
 				res.Duplicates++
 				res.Issues = append(res.Issues, domain.ImportIssue{
 					Row: i + 1, Column: "ID / Periodo", Type: domain.IssueDuplicate,
-					Message: "Ya existe un consolidado de esta persona para el mismo mes. Se conserva el registro anterior.",
+					Message: "El consolidado es idéntico al registrado o se repite dentro de la hoja. No se volverá a agregar.",
 				})
 				continue
 			}
-			ex.HourKeys[key] = struct{}{}
+			seen[key] = true
+			if exists {
+				record.ID = old.ID
+				res.Updated++
+			}
 			res.SourceHours = append(res.SourceHours, record)
 		}
 		res.Valid++

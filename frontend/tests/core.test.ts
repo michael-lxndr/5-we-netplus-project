@@ -13,6 +13,7 @@ import {
   attendanceNotice,
   importFeedback,
   confirmedImport,
+  attendanceDays,
 } from "../src/domain/attendance";
 import { createDemo, emptyData } from "../src/domain/demo";
 import {
@@ -48,13 +49,60 @@ const sheet: SheetData = {
 };
 const admin = emptyData().users[0];
 
+describe("Horas a partir de marcaciones", () => {
+  it("suma los pares completos y señala las marcaciones sin pareja", () => {
+    const employee = {
+      id: "QA",
+      name: "Persona prueba",
+      department: "QA",
+      status: "Activo" as const,
+    };
+    const marks = [
+      ["08:00:00", "entrada"],
+      ["12:00:00", "salida"],
+      ["13:00:00", "entrada"],
+      ["17:00:00", "salida"],
+      ["18:00:00", "entrada"],
+    ] as const;
+    const punches = marks.map(([time, kind], index) => ({
+      id: String(index),
+      employeeId: employee.id,
+      date: "2026-10-01",
+      time,
+      kind,
+      importId: "QA",
+      sourceRow: index + 2,
+    }));
+    const day = attendanceDays(punches, [employee], emptyData().rules)[0];
+    expect(day.workedMinutes).toBe(480);
+    expect(day.incomplete).toBe(true);
+    expect(
+      attendanceDays(punches.slice(0, 4), [employee], emptyData().rules)[0]
+        .incomplete,
+    ).toBe(false);
+    expect(
+      attendanceDays([punches[4]], [employee], emptyData().rules)[0]
+        .workedMinutes,
+    ).toBeNull();
+  });
+});
+
 describe("Recorrido de Neus", () => {
   it("muestra únicamente módulos permitidos al perfil de consulta", () => {
     const viewer = tutorialSteps("viewer");
     const paths = viewer.map((step) => step.path).filter(Boolean);
     expect(paths).toEqual(["/", "/colaboradores", "/reportes", "/novedades"]);
-    expect(tutorialSteps("admin").map((step) => step.path)).toEqual(expect.arrayContaining(["/importaciones", "/usuarios", "/auditoria", "/configuracion"]));
-    expect(viewer.map((step) => step.text).join(" ")).toContain("no calcula sueldos");
+    expect(tutorialSteps("admin").map((step) => step.path)).toEqual(
+      expect.arrayContaining([
+        "/importaciones",
+        "/usuarios",
+        "/auditoria",
+        "/configuracion",
+      ]),
+    );
+    expect(viewer.map((step) => step.text).join(" ")).toContain(
+      "no calcula sueldos",
+    );
   });
 });
 
@@ -924,9 +972,27 @@ describe("Filtro de fechas de auditoría con zona horaria Ecuador", () => {
 
   it("filtra auditoría por rango de fechas usando conversión Ecuador", () => {
     const audits = [
-      { id: "1", at: "2026-10-15T10:00:00Z", user: "admin", action: "Inicio de sesión", detail: "OK" },
-      { id: "2", at: "2026-10-16T02:00:00Z", user: "admin", action: "Importación", detail: "OK" }, // 21:00 Ecuador el 15
-      { id: "3", at: "2026-10-17T05:00:00Z", user: "admin", action: "Cierre", detail: "OK" }, // 00:00 Ecuador el 17
+      {
+        id: "1",
+        at: "2026-10-15T10:00:00Z",
+        user: "admin",
+        action: "Inicio de sesión",
+        detail: "OK",
+      },
+      {
+        id: "2",
+        at: "2026-10-16T02:00:00Z",
+        user: "admin",
+        action: "Importación",
+        detail: "OK",
+      }, // 21:00 Ecuador el 15
+      {
+        id: "3",
+        at: "2026-10-17T05:00:00Z",
+        user: "admin",
+        action: "Cierre",
+        detail: "OK",
+      }, // 00:00 Ecuador el 17
     ];
 
     const dateFrom = "2026-10-15";

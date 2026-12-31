@@ -458,6 +458,211 @@ func TestAPI(t *testing.T) {
 }
 
 // La entrada inválida debe rechazarse antes de consultar cuentas o crear sesiones.
+func TestDocumentUpdatesOriginalsAndBackup(t *testing.T) {
+	e := start(t, true)
+	admin := e.login(adminEmail, adminPassword)
+	viewer := e.login(viewerEmail, viewerPassword)
+	book := func(rows [][]any) []byte {
+		f := excelize.NewFile()
+		defer f.Close()
+		for i, row := range rows {
+			cell, _ := excelize.CoordinatesToCellName(1, i+1)
+			if err := f.SetSheetRow("Sheet1", cell, &row); err != nil {
+				t.Fatal(err)
+			}
+		}
+		out, err := f.WriteToBuffer()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out.Bytes()
+	}
+	upload := func(kind string, body []byte) reply {
+		return e.call("POST", "/imports", map[string]any{"revision": revision(e.data(admin)), "filename": kind + ".xlsx", "base64": base64.StdEncoding.EncodeToString(body), "sheetIndex": 0, "header": 0, "kind": kind, "month": "2026-10"}, admin)
+	}
+	hours := func(extra string) []byte {
+		return book([][]any{{"ID", "Nombres", "Departamento", "Horas Suplementarias", "Horas Extras", "Horas Nocturnas"}, {"0001", "Persona Prueba", "Pruebas", "01:00", extra, "00:00"}})
+	}
+	first := upload("hours", hours("10:00"))
+	if first.status != 200 {
+		t.Fatalf("alta horas: %+v", first)
+	}
+	id := list(first.body, "sourceHours")[0].(map[string]any)["id"]
+	original := hours("12:00")
+	updated := upload("hours", original)
+	if updated.status != 200 || len(list(updated.body, "sourceHours")) != 1 {
+		t.Fatalf("actualización: %+v", updated)
+	}
+	row := list(updated.body, "sourceHours")[0].(map[string]any)
+	if row["id"] != id || row["extra"] != 720.0 {
+		t.Fatalf("horas vigentes: %v", row)
+	}
+	log := list(updated.body, "imports")[0].(map[string]any)
+	if log["updated"] != 1.0 || log["hasOriginal"] != true {
+		t.Fatalf("historial: %v", log)
+	}
+	importID := log["id"].(string)
+	duplicate := upload("hours", original)
+	if duplicate.status != 200 || list(duplicate.body, "imports")[0].(map[string]any)["duplicates"] != 1.0 {
+		t.Fatalf("duplicado: %+v", duplicate)
+	}
+	permits := func(approval string) []byte {
+		return book([][]any{{"ID", "Nombres", "Departamento", "Hora Entrada", "Hora Salida", "Código de pago", "Estado de aprobación"}, {"0001", "Persona Prueba", "Pruebas", "2026-10-01 08:00:00", "2026-10-01 10:00:00", "Personal", approval}})
+	}
+	if r := upload("permits", permits("Rechazado")); r.status != 200 {
+		t.Fatalf("permiso: %+v", r)
+	}
+	if r := upload("permits", permits("Aprobado")); r.status != 200 || len(list(r.body, "permits")) != 1 || list(r.body, "permits")[0].(map[string]any)["approval"] != "Aprobado" {
+		t.Fatalf("actualización permiso: %+v", r)
+	}
+	for _, cookie := range []string{"", viewer} {
+		if r := e.call("GET", "/imports/"+importID+"/file", nil, cookie); r.status != 401 && r.status != 403 {
+			t.Fatalf("descarga restringida: %d", r.status)
+		}
+	}
+	download := func() {
+		req, _ := http.NewRequest("GET", e.srv.URL+"/api/imports/"+importID+"/file", nil)
+		req.Header.Set("Cookie", admin)
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		body, _ := io.ReadAll(res.Body)
+		if res.StatusCode != 200 || !bytes.Equal(body, original) || !strings.Contains(res.Header.Get("Content-Disposition"), "hours.xlsx") {
+			t.Fatalf("original alterado: %d", res.StatusCode)
+		}
+	}
+	download()
+	backup := e.call("GET", "/backup", nil, admin)
+	if backup.status != 200 || backup.body["format"] != "nettplus-attendance-v1" {
+		t.Fatalf("respaldo: %+v", backup)
+	}
+	data := backup.body["data"].(map[string]any)
+	if len(list(data, "users")) != 0 || len(list(data, "audits")) != 0 || len(list(backup.body, "versions")) != 2 {
+		t.Fatal("el respaldo debe conservar versiones y excluir cuentas")
+	}
+	for _, cookie := range []string{"", viewer} {
+		if r := e.call("GET", "/backup", nil, cookie); r.status != 401 && r.status != 403 {
+			t.Fatalf("respaldo restringido: %d", r.status)
+		}
+	}
+	before := e.data(admin)
+	if r := e.call("POST", "/backup/restore", map[string]any{"revision": revision(before), "backup": backup.body}, viewer); r.status != 403 {
+		t.Fatalf("viewer restaura: %d", r.status)
+	}
+	if r := e.call("POST", "/backup/restore", map[string]any{"revision": revision(before) - 1, "backup": backup.body}, admin); r.status != 409 {
+		t.Fatalf("revisión obsoleta: %d", r.status)
+	}
+	raw, _ := json.Marshal(backup.body)
+	var bad map[string]any
+	_ = json.Unmarshal(raw, &bad)
+	bad["data"].(map[string]any)["dataset"] = "invalido"
+	if r := e.call("POST", "/backup/restore", map[string]any{"revision": revision(before), "backup": bad}, admin); r.status != 400 {
+		t.Fatalf("respaldo inválido: %d", r.status)
+	}
+	if revision(e.data(admin)) != revision(before) {
+		t.Fatal("un rechazo no debe cambiar los datos")
+	}
+	if r := e.call("POST", "/reset", map[string]any{"revision": revision(before), "mode": "clear"}, admin); r.status != 200 {
+		t.Fatalf("limpiar QA: %+v", r)
+	}
+	restored := e.call("POST", "/backup/restore", map[string]any{"revision": revision(e.data(admin)), "backup": backup.body}, admin)
+	if restored.status != 200 || len(list(restored.body, "sourceHours")) != 1 || len(list(restored.body, "permits")) != 1 || len(list(restored.body, "users")) != 2 {
+		t.Fatalf("restauración: %+v", restored)
+	}
+	download()
+	if r := e.call("GET", "/session", nil, viewer); r.status != 200 {
+		t.Fatal("la restauración debe conservar las sesiones")
+	}
+}
+
+func TestDatabaseSchemaIsolation(t *testing.T) {
+	url := os.Getenv("TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("TEST_DATABASE_URL no está definida")
+	}
+	ctx := context.Background()
+	base, err := db.Open(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer base.Close()
+	const schema = "nettplus_schema_qa_f51d"
+	t.Setenv("DB_SCHEMA", schema)
+	scoped, err := db.Open(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		scoped.Close()
+		if _, err := base.Exec(ctx, `DROP SCHEMA nettplus_schema_qa_f51d CASCADE`); err != nil {
+			t.Error(err)
+		}
+	}()
+	if err := db.Migrate(ctx, scoped); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.New(scoped).Init(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	var actual string
+	if err := scoped.QueryRow(ctx, `SELECT current_schema()`).Scan(&actual); err != nil || actual != schema {
+		t.Fatalf("esquema: %s %v", actual, err)
+	}
+	var count int
+	if err := scoped.QueryRow(ctx, `SELECT count(*) FROM users`).Scan(&count); err != nil || count != 0 {
+		t.Fatalf("cuentas de otro esquema: %d %v", count, err)
+	}
+	// Reabrir un esquema ya existente utiliza la misma configuración persistida.
+	reopened, err := db.Open(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	if err := db.Migrate(ctx, reopened); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestExportAuditPermissionsAndRevision(t *testing.T) {
+	e := start(t, true)
+	admin := e.login(adminEmail, adminPassword)
+	viewer := e.login(viewerEmail, viewerPassword)
+	before := e.data(admin)
+	request := map[string]string{"report": "diario", "format": "xlsx", "from": "2026-10-01", "to": "2026-10-31", "department": "QA"}
+	if r := e.call("POST", "/exports", request, ""); r.status != 401 {
+		t.Fatalf("anónimo: %d", r.status)
+	}
+	if r := e.call("POST", "/exports", request, viewer); r.status != 200 {
+		t.Fatalf("consulta: %+v", r)
+	}
+	request["report"] = "auditoria"
+	if r := e.call("POST", "/exports", request, viewer); r.status != 403 {
+		t.Fatalf("auditoría viewer: %d", r.status)
+	}
+	if r := e.call("POST", "/exports", request, admin); r.status != 200 {
+		t.Fatalf("auditoría admin: %+v", r)
+	}
+	request["from"] = "2026-11-01"
+	if r := e.call("POST", "/exports", request, admin); r.status != 400 {
+		t.Fatalf("rango: %d", r.status)
+	}
+	after := e.data(admin)
+	if revision(after) != revision(before) {
+		t.Fatal("exportar no debe cambiar la revisión de asistencia")
+	}
+	count := 0
+	for _, row := range list(after, "audits") {
+		if row.(map[string]any)["action"] == "Exportación de reporte" {
+			count++
+		}
+	}
+	if count != 2 {
+		t.Fatalf("eventos de exportación: %d", count)
+	}
+}
+
 func TestTutorialForNewAccountsOnly(t *testing.T) {
 	e := start(t, true)
 	ctx := context.Background()

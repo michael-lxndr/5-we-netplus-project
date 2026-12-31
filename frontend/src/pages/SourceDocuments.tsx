@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import { Link } from "react-router-dom";
 import { useApp } from "../context/AppContext";
+import { recordExport } from "../services/api";
 import { dateLabel, initials, filterDocuments } from "../domain/attendance";
 import { durationLabel } from "../services/sourceDocuments";
 import { downloadBytes, tableExport } from "../services/reports";
@@ -137,6 +138,19 @@ export default function SourceDocuments() {
           ? "application/pdf"
           : "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
       );
+      if (
+        !(await recordExport(
+          tab === "permits" ? "permisos" : "horas",
+          type,
+          filters,
+        ))
+      ) {
+        notify(
+          "Reporte descargado. No se pudo registrar la exportación en auditoría.",
+          true,
+        );
+        return;
+      }
       notify("Reporte exportado con los filtros seleccionados.");
     } catch (e) {
       notify(String(e), true);

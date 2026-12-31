@@ -5,6 +5,29 @@
 
 ## 1. Etapas
 
+### Estado de la entrega académica
+
+El plan siguiente conserva la meta técnica completa; no implica que todos sus
+criterios estén implementados. El MVP actual cubre autenticación por sesión,
+roles y cuentas, carga y vista previa de Excel, validación, duplicados,
+reimportación con actualización de horas/permisos y conservación de versiones,
+originales descargables, consultas filtradas, cálculo de horas de pares
+completos, dashboards, exportación y auditoría. Incluye respaldo/restauración
+de asistencia sin cuentas ni sesiones y tutorial por cuenta con Neus.
+
+El despliegue académico usa Render (API Go), Supabase (PostgreSQL en esquema
+privado) y Vercel (interfaz con proxy `/api`). Publicar el código nuevo requiere
+el commit y push del responsable y comprobar ese mismo commit en ambos servicios.
+
+Pendientes del plan completo: cola de trabajos/worker con Redis, seguimiento
+asíncrono de cargas grandes, publicación configurable de dashboards, pruebas de
+carga con el volumen real y aprobación de reglas laborales por Nettplus.
+Puntualidad y ausencias siguen etiquetadas como estimaciones DEMO. El respaldo
+JSON no sustituye al respaldo integral PostgreSQL de cuentas y auditoría. La
+auditoría de exportación acredita la solicitud desde la interfaz, no la escritura
+final del archivo en el equipo del usuario. No declarar estas brechas como 100 %
+cubiertas; son condiciones de una futura entrega de producción.
+
 Prioridad: **Alta** = sin esto no hay producto utilizable; **Media** = necesario
 para la entrega completa.
 

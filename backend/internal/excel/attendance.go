@@ -17,6 +17,8 @@ type Existing struct {
 	TimestampKinds map[string]string // "empleado|fecha|hora" -> tipo
 	PermitKeys     map[string]struct{}
 	HourKeys       map[string]struct{}
+	Permits        map[string]domain.Permit
+	Hours          map[string]domain.SourceHours
 }
 
 // Campos de la correspondencia de columnas, en el orden del frontend.

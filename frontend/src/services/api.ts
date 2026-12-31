@@ -1,4 +1,10 @@
-import type { AppData, DemoUser, Rules } from "../domain/types";
+import type {
+  AppData,
+  DemoUser,
+  Rules,
+  ImportLog,
+  Filters,
+} from "../domain/types";
 import type { ColumnMap } from "./excel";
 import type { DocumentKind } from "./sourceDocuments";
 
@@ -33,7 +39,10 @@ export async function api<T>(
     );
   });
   if (!response.headers.get("content-type")?.includes("application/json"))
-    throw new ApiError(503, "El servidor local no está disponible.");
+    throw new ApiError(
+      503,
+      "El servidor no está disponible. Vuelve a comprobar la conexión.",
+    );
   const result = await response.json();
   if (!response.ok)
     throw new ApiError(
@@ -45,7 +54,8 @@ export async function api<T>(
 export async function serverAvailable() {
   try {
     const response = await fetch("/api/health", {
-      signal: AbortSignal.timeout(3500),
+      // Un alojamiento gratuito puede necesitar arrancar después de estar inactivo.
+      signal: AbortSignal.timeout(90000),
     });
     const result = response.headers
       .get("content-type")
@@ -61,11 +71,50 @@ export async function serverAvailable() {
     return false;
   }
 }
+
+export async function downloadOriginal(log: ImportLog) {
+  const response = await fetch(
+    `/api/imports/${encodeURIComponent(log.id)}/file`,
+    { credentials: "same-origin" },
+  );
+  if (!response.ok)
+    throw new ApiError(
+      response.status,
+      "No se pudo descargar el archivo original. Comprueba tu sesión y vuelve a intentar.",
+    );
+  const { downloadBytes } = await import("./reports");
+  downloadBytes(
+    new Uint8Array(await response.arrayBuffer()),
+    log.file,
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  );
+}
+
+export async function recordExport(
+  report:
+    "diario" | "mensual" | "colaboradores" | "permisos" | "horas" | "auditoria",
+  format: "xlsx" | "pdf" | "csv",
+  filters: Pick<Filters, "from" | "to" | "department">,
+) {
+  try {
+    await api("/exports", "POST", {
+      report,
+      format,
+      from: filters.from,
+      to: filters.to,
+      department: filters.department,
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
 export interface Session {
   user: DemoUser;
   data: AppData;
 }
 export type ApiCommand =
+  | { type: "restore"; backup: AttendanceBackup }
   | { type: "rules"; rules: Rules }
   | { type: "reset"; mode: "seed" | "clear" }
   | { type: "deleteUser"; id: string }
@@ -78,6 +127,11 @@ export async function commandApi(
   command: ApiCommand,
   revision: number | undefined,
 ) {
+  if (command.type === "restore")
+    return api<AppData>("/backup/restore", "POST", {
+      backup: command.backup,
+      revision,
+    });
   if (command.type === "rules")
     return api<AppData>("/rules", "PUT", { rules: command.rules, revision });
   if (command.type === "reset")
@@ -91,6 +145,14 @@ export async function commandApi(
     password: command.password,
     revision,
   });
+}
+
+export interface AttendanceBackup {
+  format: "nettplus-attendance-v1";
+  createdAt: string;
+  data: AppData;
+  sources: { importId: string; content: string }[];
+  versions: { kind: "permits" | "hours"; snapshot: unknown }[];
 }
 export interface WorkbookImport {
   file: File;

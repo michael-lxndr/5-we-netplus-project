@@ -6,9 +6,12 @@ import (
 	"embed"
 	"fmt"
 	"log"
+	"os"
+	"regexp"
 	"sort"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -17,16 +20,52 @@ var migrationFiles embed.FS
 
 // Open espera a que PostgreSQL acepte conexiones y devuelve el pool.
 func Open(ctx context.Context, url string) (*pgxpool.Pool, error) {
-	pool, err := pgxpool.New(ctx, url)
+	config, err := pgxpool.ParseConfig(url)
+	if err != nil {
+		return nil, fmt.Errorf("DATABASE_URL no es válida")
+	}
+	config.MaxConns = 4
+	config.MinConns = 0
+	config.MaxConnIdleTime = 90 * time.Second
+	config.MaxConnLifetime = 5 * time.Minute
+	config.ConnConfig.ConnectTimeout = 10 * time.Second
+	schema := os.Getenv("DB_SCHEMA")
+	if schema != "" {
+		if !regexp.MustCompile(`^[a-z_][a-z0-9_]{0,62}$`).MatchString(schema) {
+			return nil, fmt.Errorf("DB_SCHEMA no es válido")
+		}
+		config.ConnConfig.RuntimeParams["search_path"] = schema
+	}
+	pool, err := pgxpool.NewWithConfig(ctx, config)
 	if err != nil {
 		return nil, err
 	}
 	var lastErr error
 	for i := 0; i < 20; i++ {
 		if lastErr = pool.Ping(ctx); lastErr == nil {
+			if schema != "" {
+				// Un rol limitado puede usar un esquema ya provisionado sin
+				// necesitar permiso CREATE sobre toda la base de datos.
+				var exists bool
+				if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_namespace WHERE nspname=$1)`, schema).Scan(&exists); err != nil {
+					pool.Close()
+					return nil, err
+				}
+				if !exists {
+					if _, err := pool.Exec(ctx, "CREATE SCHEMA IF NOT EXISTS "+pgx.Identifier{schema}.Sanitize()); err != nil {
+						pool.Close()
+						return nil, fmt.Errorf("no se pudo preparar el esquema de la aplicación: %w", err)
+					}
+				}
+			}
 			return pool, nil
 		}
-		time.Sleep(time.Second)
+		select {
+		case <-ctx.Done():
+			pool.Close()
+			return nil, ctx.Err()
+		case <-time.After(time.Second):
+		}
 	}
 	pool.Close()
 	return nil, fmt.Errorf("postgres no responde: %w", lastErr)
